@@ -103,23 +103,23 @@ jobs:
         if: steps.selected.outputs.run == 'true'
         run: npm ci
 
-      - name: 运行测试
+      - name: 运行扩展测试
         if: steps.selected.outputs.run == 'true'
         run: npm test
 
-      - name: 排版闸门
+      - name: 运行官网校验
         if: steps.selected.outputs.run == 'true'
-        run: npm run test:layout
+        run: npm run test:website
 
-      - name: 打包
-        if: steps.selected.outputs.run == 'true'
+      - name: 打包（扩展为跨平台纯前端，由 linux 产出唯一正式包避免重名冲突）
+        if: steps.selected.outputs.run == 'true' && matrix.platform_group == 'linux'
         run: npm run pack
 
       - name: 上传构建产物
-        if: steps.selected.outputs.run == 'true'
+        if: steps.selected.outputs.run == 'true' && matrix.platform_group == 'linux'
         uses: actions/upload-artifact@v4
         with:
-          name: wx-exporter-${{ matrix.platform_group }}-${{ github.ref_name }}
+          name: wx-exporter-${{ github.ref_name }}
           path: |
             dist/*.zip
           if-no-files-found: error
@@ -137,23 +137,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 下载全部构建产物
+      - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: wx-exporter-${{ github.ref_name }}
+          path: dist
 
       - name: 发布
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          name: 微信文章导出器 ${{ inputs.tag || github.ref_name }}
-          fail_on_unmatched_files: false
+          name: 微信公众号文章导出助手 ${{ inputs.tag || github.ref_name }}
+          fail_on_unmatched_files: true
           files: |
-            artifacts/**/*.zip
+            dist/*.zip
           body: |
-            ## 微信文章导出器 ${{ inputs.tag || github.ref_name }}
+            ## 微信公众号文章导出助手 ${{ inputs.tag || github.ref_name }}
 
-            Chrome Manifest V3 扩展：公众号 / 知乎 / 掘金 / 少数派 / CSDN 文章一键导出。
-            Markdown / PDF / HTML / EPUB / PNG，含静默 PDF、批量合集、Obsidian 与 BYOK AI。
+            Chrome / Edge Manifest V3 扩展：支持微信公众号、知乎、掘金、少数派、CSDN 一键导出 Markdown / 静默高保真 PDF / 离线 HTML / EPUB 3 / 全页长图 PNG。
 
-            从 `artifacts/` 下载对应平台的扩展包与源码包，解压后在 chrome://extensions 加载 `src/` 目录。
+            ### 安装方法
+            1. 下载下方的 `wechat-article-exporter-${{ inputs.tag || github.ref_name }}.zip` 并解压；
+            2. 在 Chrome / Edge 打开 `chrome://extensions/` 并开启右上角 **开发者模式**；
+            3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可使用。
+
+            - 官方网站：https://ruy9527.github.io/wechat_article_exporter/
