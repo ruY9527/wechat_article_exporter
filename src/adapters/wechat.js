@@ -10,10 +10,36 @@
   const normalizeUrl = function () { return W.normalizeUrl.apply(null, arguments); };
   const resolveImageUrl = function () { return W.resolveImageUrl.apply(null, arguments); };
   const extractContent = function () { return W.extractContent.apply(null, arguments); };
+  function extractPictureListScriptBlock(doc) {
+    const d = doc || document;
+    const scripts = Array.from(d.querySelectorAll('script'));
+    for (const script of scripts) {
+      const text = script.textContent || '';
+      const match = text.match(/picture_page_info_list\s*=\s*(\[[\s\S]*?\])(?:\s*[;,\n]|$)/);
+      if (match && /["']cdn_url["']\s*:/.test(match[1])) {
+        return match[1];
+      }
+    }
+    return '';
+  }
+
+  function hasRegularArticleContent(doc) {
+    const d = doc || document;
+    const content = d.querySelector('#js_content, .rich_media_content');
+    if (!content) return false;
+    if (content.querySelector('.share_media_swiper, .swiper_item img')) return false;
+    const hasText = normalizeInlineText(content.textContent || '').length > 0;
+    const hasMedia = !!content.querySelector('img, table, pre, code, [data-formula], [data-latex]');
+    return hasText || hasMedia;
+  }
+
   function isPictureMessagePage(doc) {
     const d = doc || document;
     if (d.querySelector('#js_image_content, .share_media_swiper, .swiper_item img')) return true;
-    return Array.from(d.querySelectorAll('script')).some((script) => /picture_page_info_list/.test(script.textContent || ''));
+    // 普通公众号图文页的模板脚本也常含 `picture_page_info_list`（空数组或通用代码）；
+    // 只有当页面不存在常规图文正文且脚本中存在非空 picture_page_info_list 时，才判定为纯脚本图片消息。
+    if (hasRegularArticleContent(d)) return false;
+    return !!extractPictureListScriptBlock(d);
   }
 
   /** 标准化图片消息为“轮播图 + 短文”，继续复用普通文章导出管线。 */
@@ -34,10 +60,10 @@
       addUrl(img.getAttribute('data-src') || img.getAttribute('src'));
     });
     if (!urls.length) {
-      const scripts = Array.from(d.querySelectorAll('script')).map((script) => script.textContent || '').join('\n');
+      const block = extractPictureListScriptBlock(d);
       const pattern = /["']cdn_url["']\s*:\s*["']([^"']+)["']/g;
       let match;
-      while ((match = pattern.exec(scripts))) addUrl(match[1]);
+      while ((match = pattern.exec(block))) addUrl(match[1]);
     }
 
     urls.forEach((url) => {

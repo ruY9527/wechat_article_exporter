@@ -232,17 +232,35 @@
     const d = doc || document;
     const opts = options || {};
     const pictureMessage = isPictureMessagePage(d);
-    // opts.root 用于局部选区剪藏：直接以调用方提供的容器作为清洗源。
-    const raw = opts.root
-      ? opts.root
-      : (pictureMessage
-        ? extractPictureMessageContent(d)
-        : (d.querySelector('#js_content') || d.querySelector('.rich_media_content')));
-    if (!raw) {
-      throw new Error('未找到文章正文容器（#js_content），请确认当前页面是公众号文章详情页');
+    // BUG-01：无 opts.root 时优先委派给命中的非微信站点适配器。
+    let adapter = null;
+    let extraNoiseSelectors = [];
+    if (!opts.root && !pictureMessage) {
+      const registry = W.SITE_ADAPTER_REGISTRY;
+      const href = (typeof location !== 'undefined' && location.href) || d.location && d.location.href || '';
+      if (registry && typeof registry.resolveAdapter === 'function' && href) {
+        try {
+          const resolved = registry.resolveAdapter(href);
+          if (resolved && resolved.id !== 'wechat') adapter = resolved;
+        } catch (_) { adapter = null; }
+      }
     }
+    let raw = null;
+    if (opts.root) {
+      raw = opts.root;
+    } else if (adapter && typeof adapter.extractContentNode === 'function') {
+      try { raw = adapter.extractContentNode(d, opts); } catch (_) { raw = null; }
+    } else if (pictureMessage) {
+      raw = extractPictureMessageContent(d);
+    } else {
+      raw = d.querySelector('#js_content') || d.querySelector('.rich_media_content');
+    }
+    if (!raw) {
+      throw new Error('未找到文章正文容器，请确认当前页面是文章详情页');
+    }
+    if (adapter && Array.isArray(adapter.extraNoiseSelectors)) extraNoiseSelectors = adapter.extraNoiseSelectors;
 
-    const clone = raw.cloneNode(true);
+    let clone = raw.cloneNode(true);
 
     // 1) 在噪声清理前把可保留的富媒体转换为语义占位块
     if (opts.keepMediaPlaceholders !== false) convertMediaCardsToPlaceholders(clone);
@@ -250,6 +268,12 @@
     // 2) 移除噪声节点
     NOISE_SELECTORS.forEach((selector) => {
       clone.querySelectorAll(selector).forEach((el) => el.parentNode && el.parentNode.removeChild(el));
+    });
+    // 2b) 站点适配器追加的噪声选择器
+    extraNoiseSelectors.forEach((selector) => {
+      try {
+        clone.querySelectorAll(selector).forEach((el) => el.parentNode && el.parentNode.removeChild(el));
+      } catch (_) { /* 无效选择器忽略 */ }
     });
 
     // 3) 移除隐藏节点（保留公式容器）

@@ -13,7 +13,7 @@
           <img class="brand__icon" src="../icons/icon48.png" alt="" width="28" height="28" />
           <div class="brand__text">
             <h1 class="brand__title">公众号文章导出</h1>
-            <p class="brand__version">v1.3.0 · Markdown / PDF / HTML / EPUB / PNG</p>
+            <p class="brand__version">v1.3.1 · Markdown / PDF / HTML / EPUB / PNG</p>
           </div>
         </div>
         <button id="btn-settings" class="btn-settings" type="button" title="打开设置" aria-label="打开设置">⚙ 设置</button>
@@ -23,6 +23,8 @@
         <span class="status__dot" aria-hidden="true"></span>
         <span id="page-status-text" class="status__text">正在检测当前页面…</span>
       </div>
+
+      <div id="history-badge" class="history-badge" hidden role="status" aria-live="polite"></div>
 
       <section class="options" aria-label="导出选项">
         <label class="option" for="opt-bundle">
@@ -91,6 +93,21 @@
         <button id="btn-long-png" class="btn btn--secondary" type="button" disabled>
           <span class="btn__icon" aria-hidden="true">PNG</span>
           <span class="btn__label">导出长图 PNG</span>
+        </button>
+      </section>
+
+      <section class="quick-tools" aria-label="辅助工具">
+        <select id="batch-mode" class="quick-tools__select" aria-label="批量导出模式">
+          <option value="zip">分类 ZIP</option>
+          <option value="epub">合并 EPUB</option>
+        </select>
+        <button id="btn-batch" class="btn btn--ghost quick-tools__btn" type="button" disabled>
+          <span class="btn__icon" aria-hidden="true">▦</span>
+          <span class="btn__label">批量归档</span>
+        </button>
+        <button id="btn-obsidian" class="btn btn--ghost quick-tools__btn" type="button" disabled hidden>
+          <span class="btn__icon" aria-hidden="true">◈</span>
+          <span class="btn__label">存入 Obsidian</span>
         </button>
       </section>
 

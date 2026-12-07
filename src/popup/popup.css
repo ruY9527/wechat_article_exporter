@@ -170,6 +170,22 @@ body {
   50% { opacity: 0.35; }
 }
 
+/* ---------- 历史去重提示条 ---------- */
+
+.history-badge {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid #f5e0b7;
+  border-radius: var(--radius);
+  background: #fffaf0;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.history-badge[hidden] { display: none; }
+
 /* ---------- 选项 ---------- */
 
 .options {
@@ -324,6 +340,47 @@ body {
   border-color: #cfd4da;
   background: #fbfcfd;
 }
+
+/* 辅助工具区（批量 / Obsidian），独立于 .actions 六按钮网格 */
+.quick-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: center;
+}
+
+.quick-tools__select {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.btn--ghost {
+  color: var(--text-soft);
+  background: transparent;
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+.btn--ghost .btn__icon {
+  background: #eef1f4;
+  color: var(--text-soft);
+}
+
+.btn--ghost:hover:not(:disabled) {
+  border-color: #cfd4da;
+  background: #fbfcfd;
+}
+
+.quick-tools__btn[hidden] { display: none; }
 
 .btn:disabled {
   cursor: not-allowed;

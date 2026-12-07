@@ -19,7 +19,7 @@
     buildObsidianUri,
     injectAiSummary,
     extractAlbumArticles,
-    extractMetadata,
+    extractMetadata: extractWechatMetadata,
     extractContent,
     extractSelectionContent,
     normalizeUrlKey,
@@ -77,8 +77,82 @@
     NOISE_SELECTORS
   } = W;
 
-  /**
-   * 通过 background 向 BYOK AI / Obsidian 等后台能力发消息。
+  /* ------------------------------------------------------------------ */
+  /* BUG-01：站点适配注册中心接线                                        */
+  /* ------------------------------------------------------------------ */
+
+  /** 解析当前 URL 对应的站点适配器；未命中或非微信返回 null（沿用微信默认逻辑）。 */
+  function getActiveSiteAdapter(href) {
+    const registry = W.SITE_ADAPTER_REGISTRY;
+    if (!registry || typeof registry.resolveAdapter !== 'function') return null;
+    let adapter = null;
+    try {
+      adapter = registry.resolveAdapter(href || (typeof location !== 'undefined' ? location.href : ''));
+    } catch (_) {
+      adapter = null;
+    }
+    return (adapter && adapter.id !== 'wechat') ? adapter : null;
+  }
+
+  /** 统一元数据入口：非微信站点委派给对应适配器，并补齐 site 字段。 */
+  function extractMetadata(doc, href) {
+    const adapter = getActiveSiteAdapter(href || (typeof location !== 'undefined' ? location.href : ''));
+    if (adapter && typeof adapter.extractMetadata === 'function') {
+      try {
+        const meta = adapter.extractMetadata(doc || document, href) || {};
+        return Object.assign({ site: adapter.id }, meta);
+      } catch (_) { /* 失败时回退微信默认解析 */ }
+    }
+    return extractWechatMetadata.apply(null, arguments);
+  }
+
+  /** 非微信站点正文主容器选择器（与 adapters/* 的 isSupported/extractContentNode 保持一致）。 */
+  const SITE_MAIN_SELECTORS = {
+    zhihu: ['.Post-RichTextContainer', '.RichContent-inner'],
+    juejin: ['.markdown-body', '#article-root'],
+    sspai: ['.article-body .content'],
+    csdn: ['#content_views']
+  };
+
+  /** 解析当前页面正文主容器元素（真实 DOM，供 PDF / 长图复用）。 */
+  function getArticleMainElement(doc) {
+    const d = doc || document;
+    const main = d.querySelector('#js_content') || d.querySelector('.rich_media_content');
+    if (main) return main;
+    const adapter = getActiveSiteAdapter(typeof location !== 'undefined' ? location.href : '');
+    if (adapter) {
+      const selectors = SITE_MAIN_SELECTORS[adapter.id] || [];
+      for (const selector of selectors) {
+        const el = d.querySelector(selector);
+        if (el) return el;
+      }
+    }
+    return null;
+  }
+
+  /** 当前站点适配器需要在打印 / 长图中追加隐藏的噪声选择器。 */
+  function getAdapterHideSelectors() {
+    const adapter = getActiveSiteAdapter(typeof location !== 'undefined' ? location.href : '');
+    return (adapter && Array.isArray(adapter.printHideSelectors)) ? adapter.printHideSelectors : [];
+  }
+
+  // 供 pdf.js 在打印准备阶段复用（运行时读取，保证多站点容器定位一致）
+  W.__wxGetArticleMainElement = getArticleMainElement;
+  W.__wxGetAdapterHideSelectors = getAdapterHideSelectors;
+
+  /** 判断当前页面是否有可导出的正文（微信 / 站点适配器）。 */
+  function isSupportedArticlePage(doc) {
+    const d = doc || document;
+    if (isPictureMessagePage(d)) return true;
+    if (d.querySelector('#js_content') || d.querySelector('.rich_media_content')) return true;
+    const adapter = getActiveSiteAdapter(typeof location !== 'undefined' ? location.href : '');
+    if (adapter && typeof adapter.isSupported === 'function') {
+      try { return !!adapter.isSupported(d); } catch (_) { return false; }
+    }
+    return false;
+  }
+
+  /** 通过 background 向 BYOK AI / Obsidian 等后台能力发消息。
    * 任何失败都吞掉并返回 {ok:false}，绝不中断导出主流程。
    */
   function sendToBackground(message) {
@@ -126,9 +200,10 @@
       frontMatter: true,
       keepMediaPlaceholders: true,
       includeComments: false,
-      convertWebp: false,
-      download: true
+      convertWebp: false
     }, settings || {});
+    // BUG-04：仅当调用方显式传 download:false 时跳过下载；undefined 一律视为下载。
+    if (opts.download === undefined) opts.download = true;
 
     reportProgress('extracting', { message: '正在提取正文…' });
 
@@ -416,8 +491,8 @@
    */
 
   async function exportPdf() {
-    if (!document.querySelector('#js_content') && !document.querySelector('.rich_media_content') && !isPictureMessagePage(document)) {
-      throw new Error('未找到文章正文容器，请确认当前页面是公众号文章详情页');
+    if (!getArticleMainElement(document) && !isPictureMessagePage(document)) {
+      throw new Error('未找到文章正文容器，请确认当前页面是文章详情页');
     }
 
     reportProgress('preloading', { message: '正在加载全部图片…' });
@@ -486,7 +561,7 @@
     if (longScreenshotState) cleanupLongScreenshot();
     const picturePage = isPictureMessagePage(document);
     const temporaryRoot = picturePage ? materializePictureExportRoot(false) : null;
-    const main = temporaryRoot || document.querySelector('#js_content') || document.querySelector('.rich_media_content');
+    const main = temporaryRoot || getArticleMainElement(document);
     if (!main) throw new Error('未找到可截取的文章正文');
     const roots = [main];
     if (!picturePage && opts.includeComments) {
@@ -515,8 +590,20 @@
     style.id = SCREENSHOT_STYLE_ID;
     const commentSelectors = opts.includeComments ? '' : `
 #js_cmt_area, .js_cmt_area, .discuss_container, #js_article_comment, .comment_area { display: none !important; }`;
+    // BUG-01：站点适配器的 printHideSelectors 在长图中同样生效
+    const siteHideSelectors = getAdapterHideSelectors();
+    const siteHideCss = siteHideSelectors.length
+      ? siteHideSelectors.map((s) => `${s} { display: none !important; }`).join('\n')
+      : '';
     style.textContent = `
-html, body { margin: 0 !important; background: #fff !important; }
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  background: #fff !important;
+}
 #js_pc_qr_code, .qr_code_pc, .qr_code_pc_outer, #js_article_bottom_bar,
 .rich_media_tool, .rich_media_tool_full, .rich_media_area_extra,
 .related_read_wrp, .recommend_list, .wx_ad_btn, .js_ad_link, #js_sg_bar,
@@ -529,6 +616,7 @@ ${commentSelectors}
   overflow: visible !important; background: #fff !important;
 }
 [data-wx-screenshot-root="1"] img { max-width: 100% !important; height: auto !important; }
+${siteHideCss}
 `;
     (document.head || document.documentElement).appendChild(style);
     window.scrollTo(0, 0);
@@ -720,11 +808,12 @@ ${commentSelectors}
     try {
       const meta = extractMetadata();
       const urlKey = normalizeUrlKey(location.href);
+      const adapter = getActiveSiteAdapter(location.href);
       return await recordHistory({
         url: location.href,
         urlKey,
         title: meta.title || '',
-        site: 'wechat',
+        site: adapter ? adapter.id : ((meta && meta.site) || 'wechat'),
         account: meta.account || '',
         formats: [String(format)],
         exportedAt: new Date().toISOString()
@@ -777,9 +866,12 @@ ${commentSelectors}
       if (!supportedActions.includes(action)) return false;
 
       if (action === 'PING_PAGE') {
+        const activeAdapter = getActiveSiteAdapter(location.href);
         sendResponse({
           ok: true,
-          supported: !!(document.querySelector('#js_content') || document.querySelector('.rich_media_content') || isPictureMessagePage(document))
+          supported: isSupportedArticlePage(document),
+          site: activeAdapter ? activeAdapter.id : 'wechat',
+          siteName: activeAdapter ? activeAdapter.name : '微信公众号'
         });
         return false;
       }
@@ -883,9 +975,30 @@ ${commentSelectors}
       }
 
       if (action === 'COPY_MARKDOWN') {
-        withExportLock(() => generateMarkdownText(message.settings || {}))
+        const settings = message.settings || {};
+        withExportLock(async () => {
+          const result = await generateMarkdownText(settings);
+          if (!result || result.ok !== true) return result;
+          const markdown = String(result.markdown || '');
+          // BUG-02：右键 / 快捷键场景由 content.js 真实写入剪贴板
+          if (settings.writeClipboard === true) {
+            let copied;
+            try {
+              copied = await copyTextToClipboard(markdown);
+            } catch (error) {
+              return { ok: false, error: errorMessage(error) };
+            }
+            if (!copied || copied.ok !== true) {
+              return { ok: false, error: (copied && copied.error) || '写入剪贴板失败' };
+            }
+            recordExportHistory('md').catch(() => {});
+            return { ok: true, markdown, charCount: markdown.length, copied: true };
+          }
+          recordExportHistory('md').catch(() => {});
+          return result;
+        })
           .then((result) => {
-            if (result && result.ok) recordExportHistory('md').catch(() => {});
+            // Popup 点击复制仍需完整 markdown（TC-17）；右键 / 快捷键场景额外带 copied:true
             sendAsyncResponse(sendResponse, result);
           })
           .catch((error) => sendAsyncResponse(sendResponse, { ok: false, error: errorMessage(error) }));
@@ -909,6 +1022,8 @@ ${commentSelectors}
 
       withExportLock(() => exportMarkdown(message.settings || {}))
         .then((result) => {
+          // BUG-05：MD 导出成功后统一记录历史
+          if (result && result.ok) recordExportHistory('md').catch(() => {});
           // 回传 markdown 可能很大，只回摘要
           const { markdown, ...summary } = result;
           sendAsyncResponse(sendResponse, Object.assign(summary, { preview: String(markdown || '').slice(0, 400) }));
@@ -960,6 +1075,10 @@ ${commentSelectors}
     dedentCode,
     decodeHtmlEntities,
     toIsoDate,
+    getActiveSiteAdapter,
+    isSupportedArticlePage,
+    getArticleMainElement,
+    getAdapterHideSelectors,
     buildPrintStyleSheet,
     injectPrintStyle,
     removePrintStyle,

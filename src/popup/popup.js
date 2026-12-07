@@ -37,8 +37,23 @@ const DEFAULT_SETTINGS = Object.freeze({
   aiMaxChars: 8000
 });
 
-/** 文章页 URL 判定：https://mp.weixin.qq.com/s... */
-const ARTICLE_URL_PATTERN = /^https:\/\/mp\.weixin\.qq\.com\/s(?:[/?#]|$)/i;
+/**
+ * 支持站点 URL 判定（与 manifest.json content_scripts.matches 保持一致）。
+ * BUG-01：覆盖公众号 / 知乎 / 掘金 / 少数派 / CSDN，不再只认微信。
+ */
+const ARTICLE_URL_PATTERNS = [
+  /^https:\/\/mp\.weixin\.qq\.com\/s(?:[/?#]|$)/i,
+  /^https:\/\/zhuanlan\.zhihu\.com\/p\//i,
+  /^https:\/\/www\.zhihu\.com\/question\/[^/]+\/answer\//i,
+  /^https:\/\/juejin\.cn\/post\//i,
+  /^https:\/\/(?:www\.)?sspai\.com\/post\//i,
+  /^https:\/\/blog\.csdn\.net\/[^/]+\/article\/details\//i
+];
+
+function isSupportedArticleUrl(url) {
+  const value = String(url || '');
+  return ARTICLE_URL_PATTERNS.some((pattern) => pattern.test(value));
+}
 
 /** 进度阶段 → 进度条百分比 / 说明 */
 const STAGE_MAP = {
@@ -74,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function cacheDom() {
   ui.statusBar = document.getElementById('page-status');
   ui.statusText = document.getElementById('page-status-text');
+  ui.historyBadge = document.getElementById('history-badge');
   ui.optBundle = document.getElementById('opt-bundle');
   ui.optFrontMatter = document.getElementById('opt-frontmatter');
   ui.optWebp = document.getElementById('opt-webp');
@@ -86,6 +102,9 @@ function cacheDom() {
   ui.btnEpub = document.getElementById('btn-epub');
   ui.btnLongPng = document.getElementById('btn-long-png');
   ui.btnSettings = document.getElementById('btn-settings');
+  ui.btnBatch = document.getElementById('btn-batch');
+  ui.batchMode = document.getElementById('batch-mode');
+  ui.btnObsidian = document.getElementById('btn-obsidian');
   ui.progress = document.getElementById('progress');
   ui.progressFill = document.getElementById('progress-fill');
   ui.progressText = document.getElementById('progress-text');
@@ -105,6 +124,8 @@ function bindEvents() {
   ui.btnEpub.addEventListener('click', onExportEpub);
   ui.btnLongPng.addEventListener('click', onExportLongPng);
   if (ui.btnSettings) ui.btnSettings.addEventListener('click', onOpenSettings);
+  if (ui.btnBatch) ui.btnBatch.addEventListener('click', onBatchExport);
+  if (ui.btnObsidian) ui.btnObsidian.addEventListener('click', onSendToObsidian);
 }
 
 function onOpenSettings() {
@@ -137,10 +158,11 @@ async function initialize() {
 
   activeTabId = tab.id;
 
-  // TC-01：非公众号页面拦截
-  if (!tab.url || !ARTICLE_URL_PATTERN.test(tab.url)) {
-    setStatus('warn', '仅支持微信公众号文章页面（mp.weixin.qq.com/s…）');
+  // TC-01：非支持站点拦截（BUG-01：多站点白名单）
+  if (!tab.url || !isSupportedArticleUrl(tab.url)) {
+    setStatus('warn', '仅支持公众号 / 知乎 / 掘金 / 少数派 / CSDN 文章页');
     disableActions(true);
+    refreshHistoryBadge(false);
     return;
   }
 
@@ -154,11 +176,69 @@ async function initialize() {
   if (!ping.data || ping.data.supported !== true) {
     setStatus('warn', '未检测到文章正文，请确认页面已完全加载');
     disableActions(true);
+    refreshHistoryBadge(false);
+    setObsidianButton(false);
     return;
   }
 
   setStatus('ok', '已就绪：' + shortenUrl(tab.url));
   disableActions(false);
+  if (ui.btnBatch) ui.btnBatch.disabled = false;
+  setObsidianButton(loadedSettings.obsidianEnabled === true);
+  refreshHistoryBadge(true);
+}
+
+/** BUG-05：查询当前文章是否归档过，有则显示去重提示条。 */
+async function refreshHistoryBadge(enabled) {
+  if (!ui.historyBadge) return;
+  if (!enabled) {
+    ui.historyBadge.hidden = true;
+    ui.historyBadge.textContent = '';
+    return;
+  }
+  try {
+    const response = await sendToTab({ action: 'CHECK_HISTORY' }, 5000);
+    const record = response && response.ok && response.data && response.data.record;
+    if (!record) {
+      ui.historyBadge.hidden = true;
+      ui.historyBadge.textContent = '';
+      return;
+    }
+    const date = String(record.exportedAt || '').slice(0, 10);
+    const formats = Array.isArray(record.formats) ? record.formats.map((f) => String(f).toUpperCase()) : [];
+    ui.historyBadge.textContent = '已于 ' + date + ' 归档过' + (formats.length ? '（' + formats.join(', ') + '）' : '');
+    ui.historyBadge.hidden = false;
+  } catch (_) {
+    ui.historyBadge.hidden = true;
+  }
+}
+
+/** BUG-06：Obsidian 直达按钮仅在开启且页面就绪时显示。 */
+function setObsidianButton(visible) {
+  if (!ui.btnObsidian) return;
+  ui.btnObsidian.hidden = !visible;
+  ui.btnObsidian.disabled = !visible;
+}
+
+/** BUG-06：点击后由 content.js 发送 SEND_TO_OBSIDIAN。 */
+async function onSendToObsidian() {
+  if (busy) return;
+  setBusy(true);
+  clearHint();
+  showProgress(null, '正在存入 Obsidian…');
+  try {
+    const result = await sendToTab({ action: 'SEND_TO_OBSIDIAN', settings: readSettings() }, 60000);
+    if (!result.ok) throw new Error(result.error);
+    const data = result.data || {};
+    if (data.ok === false) throw new Error(data.error);
+    showProgress(100, '已存入 Obsidian');
+    showHint('success', '文章已发送到 Obsidian');
+  } catch (error) {
+    showProgress(0, '存入失败');
+    showHint('error', friendlyError(errorText(error)));
+  } finally {
+    setBusy(false);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -244,6 +324,7 @@ async function onExportMarkdown() {
   }
 
   showProgress(100, '导出完成');
+  refreshHistoryBadge(true);
 
   const failed = Number(data.imageFailed || 0);
   const total = Number(data.imageTotal || 0);
@@ -432,23 +513,27 @@ async function exportAdditionalFile(action, label) {
 }
 
 async function ensureDebuggerPermission() {
-  if (!chrome.permissions) return false;
-  const granted = await chrome.permissions.contains({ permissions: ['debugger'] });
-  if (granted) return true;
-  return chrome.permissions.request({ permissions: ['debugger'] });
+  // Chrome MV3 不允许将 debugger 声明在 optional_permissions 中，只能在 permissions 静态声明。
+  if (chrome.debugger && typeof chrome.debugger.attach === 'function') return true;
+  if (!chrome.permissions || typeof chrome.permissions.contains !== 'function') return false;
+  try {
+    return await chrome.permissions.contains({ permissions: ['debugger'] });
+  } catch (_) {
+    return false;
+  }
 }
 
 async function onExportLongPng() {
   if (busy) return;
   setBusy(true);
   clearHint();
-  showProgress(0, '正在申请长图截图权限…');
+  showProgress(0, '正在准备长图截图…');
   let attempted = false;
   try {
     const granted = await ensureDebuggerPermission();
     if (!granted) {
-      showProgress(0, '已取消');
-      showHint('info', '需要临时调试权限以截取完整长图，已取消');
+      showProgress(0, '未就绪');
+      showHint('warn', '未检测到调试（debugger）权限，请在 chrome://extensions/ 刷新本扩展后重试');
       return;
     }
     attempted = true;
@@ -469,6 +554,7 @@ async function onExportLongPng() {
     const captureData = capture.data || {};
     if (captureData.ok === false) throw new Error(captureData.error);
     showProgress(100, '长图已保存');
+
     const failed = Number(prepData.failed || 0);
     showHint(failed ? 'warn' : 'success', failed ? failed + ' 张图片未加载成功，请检查长图。' : '全页长图 PNG 已保存。');
   } catch (error) {
@@ -520,6 +606,121 @@ function sanitizePngFilename(title) {
     .slice(0, 80)
     .replace(/[. ]+$/g, '');
   return value || 'wechat-article';
+}
+
+/* ------------------------------------------------------------------ */
+/* BUG-06：多标签页批量导出（分类 ZIP / 合并 EPUB）                     */
+/* ------------------------------------------------------------------ */
+
+function batchDateStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return String(d.getFullYear()) + p(d.getMonth() + 1) + p(d.getDate());
+}
+
+/** 动态加载扩展内脚本（带缓存，返回 window 上的全局对象）。 */
+function loadExtensionScript(path, globalKey) {
+  return new Promise((resolve, reject) => {
+    if (globalKey && typeof window[globalKey] !== 'undefined') {
+      resolve(window[globalKey]);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = chrome.runtime.getURL ? chrome.runtime.getURL(path) : path;
+    script.onload = () => resolve(globalKey ? window[globalKey] : undefined);
+    script.onerror = () => reject(new Error('加载 ' + path + ' 失败'));
+    (document.head || document.documentElement).appendChild(script);
+  });
+}
+
+/** 用锚点触发 Blob 下载（Popup 环境）。 */
+function downloadBlobFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function onBatchExport() {
+  if (busy) return;
+  const mode = (ui.batchMode && ui.batchMode.value) || 'zip';
+  setBusy(true);
+  clearHint();
+  showProgress(0, '正在扫描当前窗口文章…');
+  try {
+    const result = await sendToBackground({ action: 'BATCH_EXPORT_TABS', mode }, 180000);
+    if (!result.ok) throw new Error(result.error);
+    const data = result.data || {};
+    if (data.ok === false) throw new Error(data.error);
+
+    const articles = Array.isArray(data.articles) ? data.articles : [];
+    const failed = Number((data.summary && data.summary.failed) || (data.errors || []).length);
+    if (!articles.length) {
+      showProgress(0, '无可导出文章');
+      showHint('warn', '当前窗口没有可导出的文章' + (failed ? '（采集失败 ' + failed + ' 篇）' : ''));
+      return;
+    }
+
+    const stamp = batchDateStamp();
+    const count = articles.length;
+    if (mode === 'epub') {
+      showProgress(85, '正在生成合并 EPUB…');
+      const epubApi = await loadExtensionScript('converters/epub.js', '__WX_EPUB_CONVERTER__');
+      if (!epubApi || typeof epubApi.buildCollectionEpubZip !== 'function') {
+        throw new Error('EPUB 转换器未加载');
+      }
+      await loadExtensionScript('libs/jszip.min.js', 'JSZip');
+      const chapters = articles.map((article) => {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(
+          '<main>' + String(article.markdown || '') + '</main>', 'text/html'
+        );
+        return {
+          title: article.title || '未命名文章',
+          meta: { title: article.title, account: article.account, author: article.author },
+          contentElement: doc.querySelector('main')
+        };
+      });
+      const blob = await epubApi.buildCollectionEpubZip({
+        title: '文章合集',
+        chapters,
+        outputType: 'blob'
+      });
+      downloadBlobFile(blob, '文章合集_' + stamp + '_' + count + '篇.epub');
+    } else {
+      showProgress(85, '正在打包分类 ZIP…');
+      await loadExtensionScript('libs/jszip.min.js', 'JSZip');
+      if (typeof window.JSZip !== 'function') throw new Error('JSZip 未加载');
+      const zip = new window.JSZip();
+      const indexLines = ['# 批量归档索引', ''];
+      articles.forEach((article, index) => {
+        const account = String(article.account || '未分类')
+          .replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || '未分类';
+        const rawName = String(article.filename || article.title || ('文章' + (index + 1)));
+        const fileName = rawName.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() + '.md';
+        zip.file(account + '/' + fileName, String(article.markdown || ''));
+        indexLines.push((index + 1) + '. [' + (article.title || '未命名文章') + '](' + (article.url || '#') + ')');
+      });
+      if (failed) indexLines.push('', '> 采集失败 ' + failed + ' 篇，已跳过。');
+      zip.file('INDEX.md', indexLines.join('\n') + '\n');
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      downloadBlobFile(blob, '批量归档_' + stamp + '_' + count + '篇.zip');
+    }
+
+    showProgress(100, '批量导出完成');
+    showHint(failed ? 'warn' : 'success',
+      '批量完成：成功 ' + count + ' 篇，失败 ' + failed + ' 篇。');
+  } catch (error) {
+    showProgress(0, '批量导出失败');
+    showHint('error', friendlyError(errorText(error)));
+  } finally {
+    setBusy(false);
+  }
 }
 
 /* ------------------------------------------------------------------ */

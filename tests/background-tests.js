@@ -49,6 +49,8 @@ function loadBackground(config) {
   const debuggerCalls = [];
   const tabMessages = [];
   const menuCreations = [];
+  const menuRemovals = [];
+  const storageSets = [];
 
   const chromeStub = {
     runtime: {
@@ -66,6 +68,7 @@ function loadBackground(config) {
           return Object.assign({}, storage);
         },
         async set(patch) {
+          storageSets.push(patch);
           Object.assign(storage, patch);
         }
       }
@@ -111,6 +114,10 @@ function loadBackground(config) {
     },
     contextMenus: {
       create(info) { menuCreations.push(info); },
+      removeAll(callback) {
+        menuRemovals.push('removeAll');
+        if (typeof callback === 'function') callback();
+      },
       onClicked: { addListener: (fn) => listeners.menuClick.push(fn) }
     },
     commands: {
@@ -156,7 +163,7 @@ function loadBackground(config) {
     });
   }
 
-  return { sandbox, storage, downloads, debuggerCalls, tabMessages, listeners, dispatch, menuCreations };
+  return { sandbox, storage, downloads, debuggerCalls, tabMessages, listeners, dispatch, menuCreations, menuRemovals, storageSets };
 }
 
 /* ------------------------------------------------------------------ */
@@ -369,10 +376,10 @@ function errorResponse(status) {
     assert.ok(bg.storage.wxExporterSettings, '未写入 storage');
   });
 
-  await test('TC-21：长图 CDP 按 attach → capture → download → detach 执行', async () => {
-    let capture = null;
+  await test('TC-21：长图 CDP 按 attach → 扩视口 → capture → download → 还视口 → detach 执行', async () => {
+    const commands = [];
     const bg = loadBackground({
-      onCapture: (_debuggee, method, options) => { capture = { method, options }; }
+      onCapture: (_debuggee, method, options) => { commands.push({ method, options }); }
     });
     const resp = await bg.dispatch({
       action: 'CAPTURE_LONG_PNG',
@@ -381,27 +388,34 @@ function errorResponse(status) {
       filename: '文章.png'
     });
     assert.strictEqual(resp.ok, true, JSON.stringify(resp));
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'download', 'detach']);
-    assert.strictEqual(capture.method, 'Page.captureScreenshot');
-    assert.strictEqual(capture.options.captureBeyondViewport, true);
-    assert.strictEqual(capture.options.fromSurface, true);
-    assert.strictEqual(capture.options.clip.scale, 2);
-    assert.strictEqual(capture.options.clip.width, 751);
-    assert.strictEqual(capture.options.clip.height, 5001);
+    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
+    assert.strictEqual(commands[0].method, 'Emulation.setDeviceMetricsOverride');
+    assert.strictEqual(commands[0].options.height, 5011);
+    assert.strictEqual(commands[1].method, 'Page.captureScreenshot');
+    assert.strictEqual(commands[1].options.captureBeyondViewport, true);
+    assert.strictEqual(commands[1].options.fromSurface, true);
+    assert.strictEqual(commands[1].options.clip.scale, 2);
+    assert.strictEqual(commands[1].options.clip.width, 751);
+    assert.strictEqual(commands[1].options.clip.height, 5001);
+    assert.strictEqual(commands[2].method, 'Emulation.clearDeviceMetricsOverride');
     assert.ok(bg.downloads[0].url.startsWith('data:image/png;base64,'));
   });
 
-  await test('TC-21：高度超过 12000 时自动降 scale=1', async () => {
-    let options = null;
-    const bg = loadBackground({ onCapture: (_d, _m, value) => { options = value; } });
+  await test('TC-21：高度超过 8000 时自动降 scale=1（避免超过 16384px 纹理上限）', async () => {
+    let shotOptions = null;
+    const bg = loadBackground({
+      onCapture: (_d, method, value) => {
+        if (method === 'Page.captureScreenshot') shotOptions = value;
+      }
+    });
     const resp = await bg.dispatch({
       action: 'CAPTURE_LONG_PNG', tabId: 8,
-      clip: { x: 0, y: 0, width: 750, height: 12001 }, filename: '长文.png'
+      clip: { x: 0, y: 0, width: 750, height: 8001 }, filename: '长文.png'
     });
     assert.strictEqual(resp.ok, true);
     assert.strictEqual(resp.scale, 1);
-    assert.strictEqual(options.clip.scale, 1);
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'download', 'detach']);
+    assert.strictEqual(shotOptions.clip.scale, 1);
+    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
   });
 
   await test('TC-21：sendCommand 抛错仍 detach 且不触发下载', async () => {
@@ -418,14 +432,14 @@ function errorResponse(status) {
     assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_LONG_PNG');
   });
 
-  await test('TC-21：下载失败仍 detach 并由后台恢复页面', async () => {
+  await test('TC-21：下载失败仍还原视口、detach 并由后台恢复页面', async () => {
     const bg = loadBackground({ downloadError: '模拟下载失败' });
     const resp = await bg.dispatch({
       action: 'CAPTURE_LONG_PNG', tabId: 10,
       clip: { x: 0, y: 0, width: 750, height: 3000 }, filename: '异常.png'
     });
     assert.strictEqual(resp.ok, false);
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'download', 'detach']);
+    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
     assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_LONG_PNG');
   });
 
@@ -648,6 +662,75 @@ function errorResponse(status) {
     const listener = bg.listeners.message[0];
     const keep = listener({ action: 'NOPE' }, {}, () => {});
     assert.strictEqual(keep, false);
+  });
+
+  /* ---------------- TC-37 ~ TC-43 回归（v1.3.1） ---------------- */
+
+  await test('TC-39：父菜单 contexts 含 page+selection，documentUrlPatterns 覆盖五大站点', async () => {
+    const bg = loadBackground();
+    bg.listeners.installed[0]();
+    const parent = bg.menuCreations.find((m) => m.id === 'wx-exporter-parent');
+    assert.ok(parent, '父菜单未注册');
+    assert.deepStrictEqual(Array.from(parent.contexts).sort(), ['page', 'selection'], '父菜单 contexts 不正确');
+    const expected = [
+      'https://mp.weixin.qq.com/s*',
+      'https://zhuanlan.zhihu.com/p/*',
+      'https://www.zhihu.com/question/*/answer/*',
+      'https://juejin.cn/post/*',
+      'https://sspai.com/post/*',
+      'https://www.sspai.com/post/*',
+      'https://blog.csdn.net/*/article/details/*'
+    ];
+    const allMenus = [parent].concat(bg.menuCreations.filter((m) => m.parentId === 'wx-exporter-parent'));
+    assert.strictEqual(allMenus.length, 7, '应有父菜单 + 6 子菜单');
+    allMenus.forEach((menu) => {
+      const patterns = Array.from(menu.documentUrlPatterns || []);
+      expected.forEach((pattern) => assert.ok(patterns.includes(pattern), '菜单 ' + menu.id + ' 缺少 URL: ' + pattern));
+    });
+    const selectionMenu = bg.menuCreations.find((m) => m.id === 'ctx-export-selection');
+    assert.deepStrictEqual(Array.from(selectionMenu.contexts), ['selection'], '选区子菜单 contexts 应保持 selection');
+  });
+
+  await test('TC-40：右键/快捷键透传完整设置 + download:true + COPY 写剪贴板', async () => {
+    const bg = loadBackground({
+      storage: { wxExporterSettings: { frontMatter: false, bundleImages: false, pdfPreset: 'large', obsidianEnabled: true } },
+      onTabMessage(_tabId, message) {
+        if (message.action === 'COPY_MARKDOWN') return { ok: true, markdown: '# test', charCount: 6, copied: true };
+        return { ok: true };
+      }
+    });
+    // 右键复制
+    bg.listeners.menuClick[0]({ menuItemId: 'ctx-copy-md' }, { id: 42 });
+    await new Promise((r) => setTimeout(r, 10));
+    const copyMsg = bg.tabMessages.find((m) => m.message.action === 'COPY_MARKDOWN');
+    assert.ok(copyMsg, '右键未转发 COPY_MARKDOWN');
+    assert.strictEqual(copyMsg.message.writeClipboard, true, 'COPY_MARKDOWN 未带 writeClipboard:true');
+    assert.strictEqual(copyMsg.message.settings.download, true, 'settings.download 应为 true');
+    assert.strictEqual(copyMsg.message.settings.frontMatter, false, '自定义设置 frontMatter 未透传');
+    assert.strictEqual(copyMsg.message.settings.bundleImages, false, '自定义设置 bundleImages 未透传');
+    assert.strictEqual(copyMsg.message.settings.pdfPreset, 'large', '自定义设置 pdfPreset 未透传');
+    assert.strictEqual(copyMsg.message.settings.obsidianEnabled, true, '自定义设置 obsidianEnabled 未透传');
+    const toast = bg.tabMessages.find((m) => m.message.action === 'SHOW_TOAST');
+    assert.ok(toast && /已复制 6 字 Markdown 到剪贴板/.test(toast.message.message), '右键复制 Toast 文案不正确');
+
+    // 快捷键导出 MD
+    bg.listeners.command[0]('export-markdown', { id: 77 });
+    await new Promise((r) => setTimeout(r, 10));
+    const cmdMsg = bg.tabMessages.find((m) => m.message.action === 'EXPORT_MARKDOWN');
+    assert.ok(cmdMsg, '快捷键未转发 EXPORT_MARKDOWN');
+    assert.strictEqual(cmdMsg.message.settings.download, true, '快捷键 settings.download 应为 true');
+    assert.strictEqual(cmdMsg.message.settings.pdfPreset, 'large', '快捷键未透传自定义设置');
+  });
+
+  await test('TC-43：onInstalled 单次写入 + registerContextMenus 先 removeAll', async () => {
+    const bg = loadBackground();
+    bg.listeners.installed[0]();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(bg.menuRemovals.filter((x) => x === 'removeAll').length, 1, '应先 removeAll 一次');
+    assert.strictEqual(bg.storageSets.length, 1, 'onInstalled 应只写一次 storage.local.set');
+    assert.ok(bg.storageSets[0].wxExporterSettings, '写入内容应含 wxExporterSettings');
+    // 菜单在 removeAll 回调中创建
+    assert.ok(bg.menuCreations.some((m) => m.id === 'wx-exporter-parent'), 'removeAll 回调未创建菜单');
   });
 
   /* ---------------- 汇总 ---------------- */

@@ -807,8 +807,9 @@ body.wx-exporter-picture-print > *:not(#wx-exporter-picture-root):not(script):no
     const opts = settings || {};
     if (pdfPrintState) cleanupPdfPrint();
 
-    if (!document.querySelector('#js_content') && !document.querySelector('.rich_media_content') && !isPictureMessagePage(document)) {
-      throw new Error('未找到文章正文容器，请确认当前页面是公众号文章详情页');
+    if (!((typeof W.__wxGetArticleMainElement === 'function' && W.__wxGetArticleMainElement(document)) ||
+          document.querySelector('#js_content') || document.querySelector('.rich_media_content') || isPictureMessagePage(document))) {
+      throw new Error('未找到文章正文容器，请确认当前页面是文章详情页');
     }
 
     const picturePage = isPictureMessagePage(document);
@@ -827,10 +828,23 @@ body.wx-exporter-picture-print > *:not(#wx-exporter-picture-root):not(script):no
       throw error;
     }
 
+    // BUG-01：站点适配器的 printHideSelectors 追加到打印样式，避免侧栏 / 导航混入 PDF
+    let extraHideStyle = null;
+    if (typeof W.__wxGetAdapterHideSelectors === 'function') {
+      const extraSelectors = W.__wxGetAdapterHideSelectors();
+      if (extraSelectors.length) {
+        extraHideStyle = document.createElement('style');
+        extraHideStyle.id = 'wx-exporter-site-hide-style';
+        extraHideStyle.textContent = extraSelectors.map((s) => `${s} { display: none !important; }`).join('\n');
+        (document.head || document.documentElement).appendChild(extraHideStyle);
+      }
+    }
+
     injectPrintStyle({ pdfPreset: opts.pdfPreset, pdfSinglePage: opts.pdfSinglePage });
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
     const main = pictureRoot
+      || (typeof W.__wxGetArticleMainElement === 'function' ? W.__wxGetArticleMainElement(document) : null)
       || document.querySelector('#js_content')
       || document.querySelector('.rich_media_content')
       || document.body;
@@ -839,7 +853,7 @@ body.wx-exporter-picture-print > *:not(#wx-exporter-picture-root):not(script):no
     const meta = (() => { try { return extractMetadata(document, location.href); } catch (_) { return {}; } })();
     const filename = sanitizeFilename(meta.title || 'wechat-article') + '.pdf';
 
-    pdfPrintState = { restore: preload.restore, pictureRoot };
+    pdfPrintState = { restore: preload.restore, pictureRoot, extraHideStyle };
     return {
       ok: true,
       filename,
@@ -856,6 +870,7 @@ body.wx-exporter-picture-print > *:not(#wx-exporter-picture-root):not(script):no
     try { removePrintStyle(); } catch (_) { /* noop */ }
     try { if (state.restore) state.restore(); } catch (_) { /* noop */ }
     try { if (state.pictureRoot) state.pictureRoot.remove(); } catch (_) { /* noop */ }
+    try { if (state.extraHideStyle && state.extraHideStyle.parentNode) state.extraHideStyle.parentNode.removeChild(state.extraHideStyle); } catch (_) { /* noop */ }
     try { document.body.classList.remove('wx-exporter-picture-print'); } catch (_) { /* noop */ }
     return { ok: true };
   }

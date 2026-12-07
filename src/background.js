@@ -363,18 +363,35 @@ async function captureLongPng(message) {
   }
 
   const debuggee = { tabId };
+  let emulated = false;
   try {
     await withTimeout(chrome.debugger.attach(debuggee, '1.3'), 30000, '连接调试会话');
-    const scale = Number(clip.height) > 12000 ? 1 : 2;
+    const clipX = Math.max(0, Math.floor(Number(clip.x) || 0));
+    const clipY = Math.max(0, Math.floor(Number(clip.y) || 0));
+    const clipWidth = Math.ceil(Number(clip.width));
+    const clipHeight = Math.ceil(Number(clip.height));
+    // 物理像素高度不超过 Chrome GPU 纹理上限 16384px：>8000px 时自动降为 1x，避免平铺重复/截断
+    const scale = clipHeight > 8000 ? 1 : 2;
+    // 关键修复：先用 Emulation.setDeviceMetricsOverride 将视口扩展至完整正文高度，
+    // 规避 Chrome 在小视口下 captureBeyondViewport=true 时反复平铺首屏内容的已知合成器 Bug。
+    await withTimeout(chrome.debugger.sendCommand(debuggee, 'Emulation.setDeviceMetricsOverride', {
+      width: Math.max(clipX + clipWidth, 800),
+      height: Math.min(Math.max(clipY + clipHeight, 600), 16384),
+      deviceScaleFactor: 1,
+      mobile: false
+    }), 15000, '扩展截屏视口');
+    emulated = true;
+    await sleep(80);
+
     const response = await withTimeout(chrome.debugger.sendCommand(debuggee, 'Page.captureScreenshot', {
       format: 'png',
       captureBeyondViewport: true,
       fromSurface: true,
       clip: {
-        x: Math.max(0, Math.floor(Number(clip.x) || 0)),
-        y: Math.max(0, Math.floor(Number(clip.y) || 0)),
-        width: Math.ceil(Number(clip.width)),
-        height: Math.ceil(Number(clip.height)),
+        x: clipX,
+        y: clipY,
+        width: clipWidth,
+        height: clipHeight,
         scale
       }
     }), 120000, 'CDP 截图');
@@ -389,6 +406,9 @@ async function captureLongPng(message) {
   } catch (error) {
     return { ok: false, error: String(error && error.message ? error.message : error) };
   } finally {
+    if (emulated) {
+      try { await withTimeout(chrome.debugger.sendCommand(debuggee, 'Emulation.clearDeviceMetricsOverride', {}), 5000, '还原视口'); } catch (_) { /* 已分离或页面已关闭 */ }
+    }
     // 无论 attach 后的哪一步失败，都清除调试会话与浏览器提示横幅。
     try { await withTimeout(chrome.debugger.detach(debuggee), 10000, '分离调试会话'); } catch (_) { /* 已分离或页面已关闭 */ }
     // Popup 可能已被用户关闭，后台仍负责恢复内容脚本注入的页面状态。
@@ -587,14 +607,25 @@ const CONTEXT_MENU_ITEMS = [
   { id: 'ctx-export-selection', title: '剪藏选中内容为 Markdown', action: 'EXPORT_SELECTION' }
 ];
 
+// BUG-03：右键菜单覆盖五大站点（与 manifest.content_scripts.matches 对齐）
+const CONTEXT_MENU_URL_PATTERNS = [
+  'https://mp.weixin.qq.com/s*',
+  'https://zhuanlan.zhihu.com/p/*',
+  'https://www.zhihu.com/question/*/answer/*',
+  'https://juejin.cn/post/*',
+  'https://sspai.com/post/*',
+  'https://www.sspai.com/post/*',
+  'https://blog.csdn.net/*/article/details/*'
+];
+
 function registerContextMenus() {
   if (!chrome.contextMenus || typeof chrome.contextMenus.create !== 'function') return;
-  try {
+  const createAll = () => {
     chrome.contextMenus.create({
       id: 'wx-exporter-parent',
       title: '导出文章',
-      contexts: ['page'],
-      documentUrlPatterns: ['https://mp.weixin.qq.com/s*']
+      contexts: ['page', 'selection'],
+      documentUrlPatterns: CONTEXT_MENU_URL_PATTERNS.slice()
     });
     CONTEXT_MENU_ITEMS.forEach((item) => {
       const contexts = item.id === 'ctx-export-selection' ? ['selection'] : ['page'];
@@ -603,27 +634,79 @@ function registerContextMenus() {
         parentId: 'wx-exporter-parent',
         title: item.title,
         contexts,
-        documentUrlPatterns: ['https://mp.weixin.qq.com/s*']
+        documentUrlPatterns: CONTEXT_MENU_URL_PATTERNS.slice()
       });
     });
-  } catch (_) { /* 菜单已注册或环境不支持 */ }
+  };
+  // BUG-07：先清理旧菜单，避免热重载 / 更新时重复 ID 报错（兼容无 removeAll 的测试桩）
+  try {
+    if (typeof chrome.contextMenus.removeAll === 'function') {
+      chrome.contextMenus.removeAll(() => {
+        try { createAll(); } catch (_) { /* 环境不支持则忽略 */ }
+      });
+      return;
+    }
+  } catch (_) { /* removeAll 异常时回退直接创建 */ }
+  try { createAll(); } catch (_) { /* 菜单已注册或环境不支持 */ }
 }
 
 function forwardActionToTab(tabId, action, extra) {
   if (!chrome.tabs || typeof chrome.tabs.sendMessage !== 'function') return Promise.resolve({ ok: false, error: 'tabs 通道不可用' });
-  return chrome.tabs.sendMessage(tabId, Object.assign({ action }, extra || {}))
+  return Promise.resolve(chrome.tabs.sendMessage(tabId, Object.assign({ action }, extra || {})))
     .catch((error) => ({ ok: false, error: String(error && error.message ? error.message : error) }));
+}
+
+/**
+ * BUG-04：右键 / 快捷键统一入口——读取完整设置，强制 download:true，
+ * 并对 COPY_MARKDOWN / EXPORT_PDF 做专属处理。
+ */
+async function executeTabAction(tabId, action, label) {
+  let settings = {};
+  try { settings = await getSettings(); } catch (_) { settings = {}; }
+  const runSettings = Object.assign({}, settings, { download: true });
+
+  // BUG-04：静默 PDF 优先，失败回退到 content 的 window.print() 路径
+  if (action === 'EXPORT_PDF' && runSettings.pdfSilentMode !== false &&
+      chrome.debugger && typeof chrome.debugger.attach === 'function') {
+    const prepared = await forwardActionToTab(tabId, 'PREPARE_PDF_PRINT', { settings: runSettings });
+    if (prepared && prepared.ok && prepared.data && prepared.data.ok) {
+      const prep = prepared.data;
+      const printed = await printSilentPdf({
+        tabId,
+        filename: prep.filename || 'wechat-article.pdf',
+        pdfPreset: runSettings.pdfPreset,
+        pdfSinglePage: runSettings.pdfSinglePage,
+        pdfOutline: runSettings.pdfOutline,
+        contentHeightPx: prep.contentHeightPx
+      });
+      if (printed && printed.ok) return { ok: true, action, silent: true };
+      // 静默失败：清理页面后回退普通导出
+      try { await forwardActionToTab(tabId, 'CLEANUP_PDF_PRINT', {}); } catch (_) { /* noop */ }
+    }
+  }
+
+  const extra = { settings: runSettings };
+  if (action === 'COPY_MARKDOWN') extra.writeClipboard = true;
+  const resp = await forwardActionToTab(tabId, action, extra);
+  if (action === 'COPY_MARKDOWN' && resp && resp.ok) {
+    const charCount = Number((resp.charCount || (resp.data && resp.data.charCount)) || 0);
+    return { ok: true, action, message: '已复制 ' + charCount + ' 字 Markdown 到剪贴板' };
+  }
+  return resp && resp.ok ? { ok: true, action } : { ok: false, action, error: resp && resp.error };
 }
 
 if (chrome.contextMenus && chrome.contextMenus.onClicked && typeof chrome.contextMenus.onClicked.addListener === 'function') {
   chrome.contextMenus.onClicked.addListener((info, tab) => {
     const item = CONTEXT_MENU_ITEMS.find((entry) => entry.id === info.menuItemId);
     if (!item || !tab || tab.id == null) return;
-    Promise.resolve(forwardActionToTab(tab.id, item.action, { settings: {} }))
+    Promise.resolve(executeTabAction(tab.id, item.action, item.title))
       .then((resp) => {
         const ok = resp && resp.ok;
+        const message = (item.action === 'COPY_MARKDOWN' && ok && resp.message)
+          ? resp.message
+          : (ok ? '已开始导出：' + item.title : '导出失败，请在弹窗中重试');
         forwardActionToTab(tab.id, 'SHOW_TOAST', {
-          message: ok ? '已开始导出：' + item.title : '导出失败，请在弹窗中重试',
+          message,
           tone: ok ? 'success' : 'error'
         }).catch(() => {});
       })
@@ -646,10 +729,13 @@ if (chrome.commands && chrome.commands.onCommand && typeof chrome.commands.onCom
     ).then((result) => {
       const target = Array.isArray(result) ? result[0] : result;
       if (!target || target.id == null) return;
-      return forwardActionToTab(target.id, action, { settings: {} }).then((resp) => {
+      return executeTabAction(target.id, action, action).then((resp) => {
         const ok = resp && resp.ok;
+        const message = (action === 'COPY_MARKDOWN' && ok && resp.message)
+          ? resp.message
+          : (ok ? '快捷键已触发：' + action : '导出失败，请在弹窗中重试');
         return forwardActionToTab(target.id, 'SHOW_TOAST', {
-          message: ok ? '快捷键已触发：' + action : '导出失败，请在弹窗中重试',
+          message,
           tone: ok ? 'success' : 'error'
         });
       });
@@ -659,24 +745,10 @@ if (chrome.commands && chrome.commands.onCommand && typeof chrome.commands.onCom
 
 chrome.runtime.onInstalled.addListener(() => {
   registerContextMenus();
+  // BUG-07：删除冗余的并发 get/set，统一由 getSettings 合并默认值后单次写入
   getSettings()
     .then((settings) => chrome.storage.local.set({ wxExporterSettings: settings }))
     .catch(() => { /* 初始化失败不影响使用，popup 侧仍会兜底 */ });
-
-  // Phase 2 默认设置：静默 PDF / 单页长 PDF / 三档预设 / 目录书签
-  try {
-    chrome.storage.local.get('wxExporterSettings', (result) => {
-      const current = (result && result.wxExporterSettings) || {};
-      const patch = {};
-      if (current.pdfSilentMode === undefined) patch.pdfSilentMode = true;
-      if (current.pdfPreset === undefined) patch.pdfPreset = 'standard';
-      if (current.pdfSinglePage === undefined) patch.pdfSinglePage = false;
-      if (current.pdfOutline === undefined) patch.pdfOutline = true;
-      if (Object.keys(patch).length) {
-        chrome.storage.local.set({ wxExporterSettings: Object.assign({}, current, patch) });
-      }
-    });
-  } catch (_) { /* 存储不可用时忽略 */ }
 });
 
 /* ------------------------------------------------------------------ */

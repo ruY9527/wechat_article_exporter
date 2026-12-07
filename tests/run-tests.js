@@ -634,6 +634,37 @@ async function suiteStageOneParsing() {
     api.cleanupLongScreenshot();
   });
 
+  await test('TC-15 回归：普通图文页含 picture_page_info_list 脚本时不误判且严格保持图文顺序', async () => {
+    const html = [
+      '<html><body><h1 id="activity-name">普通图文</h1><div id="js_content">',
+      '<p>第一段文字</p>',
+      '<p><img data-src="https://mmbiz.qpic.cn/img1.png?wx_fmt=png" /></p>',
+      '<p>第二段文字</p>',
+      '<p><img data-src="https://mmbiz.qpic.cn/img2.png?wx_fmt=png" /></p>',
+      '</div>',
+      '<script>var picture_page_info_list = [{"cdn_url":"https:\\/\\/mmbiz.qpic.cn\\/img1.png?wx_fmt=png"},{"cdn_url":"https:\\/\\/mmbiz.qpic.cn\\/img2.png?wx_fmt=png"}];</script>',
+      '</body></html>'
+    ].join('');
+    const dom = createPage(html);
+    const window = dom.window;
+    const api = window.__WX_EXPORTER_INTERNALS__;
+    assert.strictEqual(api.isPictureMessagePage(window.document), false, '普通图文页绝不能误判为图片消息');
+    const content = api.extractContent(window.document);
+    const htmlOut = content.innerHTML;
+    assert.ok(htmlOut.indexOf('第一段文字') < htmlOut.indexOf('img1.png'), '第一段文字应在图1之前');
+    assert.ok(htmlOut.indexOf('img1.png') < htmlOut.indexOf('第二段文字'), '图1应在第二段文字之前');
+    assert.ok(htmlOut.indexOf('第二段文字') < htmlOut.indexOf('img2.png'), '第二段文字应在图2之前');
+
+    Object.defineProperty(window.HTMLImageElement.prototype, 'complete', { get: () => true, configurable: true });
+    Object.defineProperty(window.HTMLImageElement.prototype, 'naturalWidth', { get: () => 640, configurable: true });
+    window.requestAnimationFrame = (fn) => { fn(0); return 1; };
+    const prep = await api.preparePdfPrint({});
+    assert.strictEqual(prep.ok, true);
+    assert.strictEqual(window.document.getElementById('wx-exporter-picture-root'), null, '普通图文页 PDF 不应物化图片消息根容器');
+    assert.strictEqual(window.document.body.classList.contains('wx-exporter-picture-print'), false);
+    api.cleanupPdfPrint();
+  });
+
   await test('TC-21：开启评论时长图 clip 包含正文外评论区', async () => {
     const dom = createPage(readFixture('semantic-and-media'));
     const window = dom.window;
@@ -1040,7 +1071,7 @@ async function suitePopup() {
     const { window } = await bootPopup({ url: 'https://www.baidu.com/' });
     const status = window.document.getElementById('page-status');
     assert.ok(status.className.includes('status--warn'), '状态样式不正确: ' + status.className);
-    assert.ok(/仅支持微信公众号文章页面/.test(window.document.getElementById('page-status-text').textContent), '提示文案不正确');
+    assert.ok(/仅支持公众号 \/ 知乎 \/ 掘金 \/ 少数派 \/ CSDN 文章页/.test(window.document.getElementById('page-status-text').textContent), '提示文案不正确');
     assert.strictEqual(window.document.getElementById('btn-markdown').disabled, true, '按钮未禁用');
     assert.strictEqual(window.document.getElementById('btn-pdf').disabled, true, '按钮未禁用');
   });
@@ -1209,10 +1240,10 @@ async function suiteStructure() {
   await test('manifest.json 可解析且关键字段正确', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.strictEqual(manifest.manifest_version, 3);
-    assert.strictEqual(manifest.version, '1.3.0', '版本须升级到 1.3.0');
+    assert.strictEqual(manifest.version, '1.3.1', '版本须升级到 1.3.1');
     assert.strictEqual(manifest.default_locale, 'zh_CN', '须声明默认语言');
     assert.strictEqual(manifest.name, '__MSG_extName__', '名称须走 i18n');
-    assert.deepStrictEqual(manifest.permissions.sort(), ['activeTab', 'clipboardWrite', 'contextMenus', 'downloads', 'storage', 'tabs']);
+    assert.deepStrictEqual(manifest.permissions.sort(), ['activeTab', 'clipboardWrite', 'contextMenus', 'debugger', 'downloads', 'storage', 'tabs']);
     assert.ok(manifest.host_permissions.includes('https://mp.weixin.qq.com/*'));
     assert.ok(manifest.host_permissions.includes('https://mmbiz.qpic.cn/*'));
     ['https://zhuanlan.zhihu.com/*', 'https://www.zhihu.com/*', 'https://juejin.cn/*', 'https://sspai.com/*', 'https://blog.csdn.net/*'].forEach((h) => {
@@ -1221,8 +1252,7 @@ async function suiteStructure() {
     assert.ok(Array.isArray(manifest.optional_host_permissions) && manifest.optional_host_permissions.length > 0, '须有可选 host 权限');
     assert.strictEqual(manifest.action.default_popup, 'popup/popup.html');
     assert.strictEqual(manifest.background.service_worker, 'background.js');
-    assert.deepStrictEqual(manifest.optional_permissions, ['debugger']);
-    assert.ok(!manifest.permissions.includes('debugger'), 'debugger 必须仅为可选权限');
+    assert.ok(!manifest.optional_permissions || !manifest.optional_permissions.includes('debugger'), 'Chrome MV3 不允许将 debugger 放入 optional_permissions');
     assert.deepStrictEqual(manifest.content_scripts[0].js, [
       'libs/turndown.js', 'libs/turndown-plugin-gfm.js', 'libs/jszip.min.js',
       'converters/html.js', 'converters/epub.js',
@@ -1608,18 +1638,217 @@ async function suiteStructure() {
     assert.ok(/本地完成|本地/.test(privacy), '隐私政策未声明本地处理');
   });
 
+  /* ---------------- TC-37 多站点全链路 ---------------- */
+
+  await test('TC-37：多站点 PING_PAGE 上报 site/siteName，正文提取走适配器', async () => {
+    const sites = [
+      { url: 'https://zhuanlan.zhihu.com/p/123', fixture: 'zhihu', title: '深入理解数据清洗', site: 'zhihu' },
+      { url: 'https://juejin.cn/post/123', fixture: 'juejin', title: '详解 Manifest V3', site: 'juejin' },
+      { url: 'https://sspai.com/post/123', fixture: 'sspai', title: '效率工具实践', site: 'sspai' },
+      { url: 'https://blog.csdn.net/wang/article/details/123', fixture: 'csdn', title: 'Python 数据处理入门', site: 'csdn' }
+    ];
+    for (const item of sites) {
+      const dom = createPage(readFixture(item.fixture), { url: item.url });
+      const api = dom.window.__WX_EXPORTER_INTERNALS__;
+
+      // 适配器命中 + PING_PAGE 元数据
+      assert.strictEqual(api.getActiveSiteAdapter(item.url).id, item.site, item.site + ' 适配器未命中');
+      assert.strictEqual(api.isSupportedArticlePage(dom.window.document), true, item.site + ' 页面未判定为支持');
+
+      // extractMetadata 委派适配器，补 site 字段
+      const meta = api.extractMetadata(dom.window.document, item.url);
+      assert.strictEqual(meta.site, item.site, item.site + ' 元数据 site 不正确');
+      assert.ok(meta.title && meta.title.includes(item.title.slice(0, 4)), item.site + ' 标题提取失败: ' + meta.title);
+
+      // extractContent 走适配器（content 节点来自站点选择器，而非 #js_content）
+      const content = api.extractContent(dom.window.document);
+      assert.ok(content, item.site + ' 正文节点为空');
+      const text = content.textContent || '';
+      assert.ok(text.length > 10, item.site + ' 正文内容过短: ' + text.length);
+
+      // exportMarkdown（download:false 避免下载）返回完整 markdown
+      const mdResult = await api.exportMarkdown({ download: false, bundleImages: false, frontMatter: true });
+      assert.strictEqual(mdResult.ok, true, item.site + ' exportMarkdown 失败: ' + (mdResult.error || ''));
+      assert.ok(String(mdResult.markdown).length > 20, item.site + ' markdown 过短');
+    }
+  });
+
+  await test('TC-37b：Popup 多站点 URL 白名单放行，未知站点拦截', async () => {
+    const popupHtml = fs.readFileSync(path.join(SRC, 'popup', 'popup.html'), 'utf8')
+      .replace(/<script src="popup.js"><\/script>/, '')
+      .replace(/<link[^>]+popup\.css[^>]*>/, '');
+    const allowed = [
+      'https://zhuanlan.zhihu.com/p/123',
+      'https://www.zhihu.com/question/123/answer/456',
+      'https://juejin.cn/post/123',
+      'https://sspai.com/post/123',
+      'https://www.sspai.com/post/123',
+      'https://blog.csdn.net/wang/article/details/123'
+    ];
+    for (const url of allowed) {
+      const chromeStub = createChromeStub();
+      chromeStub.tabs._tab = { id: 7, url };
+      chromeStub.tabs.sendMessage = (_id, message, callback) => {
+        if (message.action === 'PING_PAGE') callback({ ok: true, supported: true, site: 'x' });
+        else callback({ ok: true });
+      };
+      const dom = new JSDOM(popupHtml, { url: 'chrome-extension://test/popup/popup.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+      dom.window.chrome = chromeStub;
+      dom.window.eval(fs.readFileSync(path.join(SRC, 'popup', 'popup.js'), 'utf8'));
+      dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(dom.window.document.getElementById('page-status').className.includes('status--ok'), '白名单 URL 被拦截: ' + url);
+    }
+  });
+
+  await test('TC-38：COPY_MARKDOWN writeClipboard:true 真实写入剪贴板并返回 copied:true', async () => {
+    const chromeStub = createChromeStub();
+    let clipboard = '';
+    const dom = createPage(readFixture('multi-image'), {
+      chrome: chromeStub,
+      beforeScripts() {}
+    });
+    Object.defineProperty(dom.window.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { clipboard = text; } }
+    });
+    const response = await new Promise((resolve) => {
+      dom.window.chrome.__listeners[0]({
+        action: 'COPY_MARKDOWN',
+        settings: { writeClipboard: true, bundleImages: false }
+      }, {}, resolve);
+    });
+    assert.strictEqual(response.ok, true, '复制失败: ' + (response.error || ''));
+    assert.strictEqual(response.copied, true, 'copied 标志缺失');
+    assert.ok(response.charCount > 0, 'charCount 缺失');
+    assert.ok(clipboard.length > 0, '剪贴板未写入');
+    assert.strictEqual(clipboard.length, response.charCount, '剪贴板内容与 charCount 不一致');
+  });
+
+  await test('TC-41：EXPORT_MARKDOWN 成功写历史，CHECK_HISTORY 显示 #history-badge 日期与格式', async () => {
+    const chromeStub = createChromeStub();
+    const dom = createPage(readFixture('tech-article'), { chrome: chromeStub });
+
+    // 通过消息入口触发（写历史逻辑在消息处理器中，而非直接调 INTERNALS）
+    const result = await new Promise((resolve) => {
+      dom.window.chrome.__listeners[0]({
+        action: 'EXPORT_MARKDOWN',
+        settings: { download: false, bundleImages: false, frontMatter: false }
+      }, {}, resolve);
+    });
+    assert.strictEqual(result.ok, true, '导出失败: ' + (result.error || ''));
+    await new Promise((r) => setTimeout(r, 50));
+    const history = chromeStub.storage.local._data.wxExporterHistory;
+    assert.ok(Array.isArray(history) && history.length >= 1, 'EXPORT_MARKDOWN 未写入历史');
+    const entry = history[0];
+    assert.ok(entry.formats.includes('md'), '历史 formats 缺少 md');
+    assert.ok(entry.exportedAt, '历史缺少 exportedAt');
+    assert.strictEqual(entry.site, 'wechat', '微信站点 site 应为 wechat');
+
+    // CHECK_HISTORY 返回记录
+    const checkResp = await new Promise((resolve) => {
+      dom.window.chrome.__listeners[0]({ action: 'CHECK_HISTORY' }, {}, resolve);
+    });
+    assert.strictEqual(checkResp.ok, true);
+    assert.ok(checkResp.record, 'CHECK_HISTORY 未返回记录');
+    assert.ok(checkResp.record.formats.includes('md'));
+
+    // Popup 拿到记录后显示 badge（日期前 10 位 + 格式大写）
+    const popupHtml = fs.readFileSync(path.join(SRC, 'popup', 'popup.html'), 'utf8')
+      .replace(/<script src="popup.js"><\/script>/, '')
+      .replace(/<link[^>]+popup\.css[^>]*>/, '');
+    const pStub = createChromeStub();
+    pStub.tabs._tab = { id: 7, url: 'https://mp.weixin.qq.com/s/abc' };
+    pStub.tabs.sendMessage = (_id, message, callback) => {
+      if (message.action === 'PING_PAGE') callback({ ok: true, supported: true, site: 'wechat' });
+      else if (message.action === 'CHECK_HISTORY') callback({ ok: true, record: checkResp.record });
+      else callback({ ok: true });
+    };
+    const pDom = new JSDOM(popupHtml, { url: 'chrome-extension://test/popup/popup.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+    pDom.window.chrome = pStub;
+    pDom.window.eval(fs.readFileSync(path.join(SRC, 'popup', 'popup.js'), 'utf8'));
+    pDom.window.document.dispatchEvent(new pDom.window.Event('DOMContentLoaded'));
+    await new Promise((r) => setTimeout(r, 40));
+    const badge = pDom.window.document.getElementById('history-badge');
+    assert.strictEqual(badge.hidden, false, 'history-badge 未显示');
+    assert.ok(/已于 \d{4}-\d{2}-\d{2} 归档过（MD）/.test(badge.textContent), 'badge 文案不正确: ' + badge.textContent);
+  });
+
+  await test('TC-42：Obsidian 直达按需显示 + 批量导出入口触发 + .actions 6 按钮不变', async () => {
+    const popupHtml = fs.readFileSync(path.join(SRC, 'popup', 'popup.html'), 'utf8')
+      .replace(/<script src="popup.js"><\/script>/, '')
+      .replace(/<link[^>]+popup\.css[^>]*>/, '');
+
+    function bootPopupWithStorage(storage, onBackground) {
+      const chromeStub = createChromeStub();
+      chromeStub.tabs._tab = { id: 7, url: 'https://mp.weixin.qq.com/s/abc' };
+      chromeStub.storage.local._data = storage;
+      chromeStub.tabs.sendMessage = (_id, message, callback) => {
+        if (message.action === 'PING_PAGE') callback({ ok: true, supported: true, site: 'wechat' });
+        else if (message.action === 'CHECK_HISTORY') callback({ ok: true, record: null });
+        else callback({ ok: true });
+      };
+      chromeStub.runtime.sendMessage = (message, callback) => {
+        if (onBackground) onBackground(message);
+        callback && callback({ ok: true, articles: [], summary: { success: 0, failed: 0 } });
+      };
+      const dom = new JSDOM(popupHtml, { url: 'chrome-extension://test/popup/popup.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+      dom.window.chrome = chromeStub;
+      dom.window.eval(fs.readFileSync(path.join(SRC, 'popup', 'popup.js'), 'utf8'));
+      return { dom, chromeStub };
+    }
+
+    // obsidianEnabled=false 时按钮隐藏
+    const off = bootPopupWithStorage({ wxExporterSettings: { obsidianEnabled: false } });
+    off.dom.window.document.dispatchEvent(new off.dom.window.Event('DOMContentLoaded'));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(off.dom.window.document.getElementById('btn-obsidian').hidden, true, 'obsidian 关闭时按钮应隐藏');
+
+    // obsidianEnabled=true 时显示
+    const on = bootPopupWithStorage({ wxExporterSettings: { obsidianEnabled: true } });
+    on.dom.window.document.dispatchEvent(new on.dom.window.Event('DOMContentLoaded'));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(on.dom.window.document.getElementById('btn-obsidian').hidden, false, 'obsidian 开启时按钮应显示');
+    let obsidianSent = false;
+    on.chromeStub.tabs.sendMessage = (_id, message, callback) => {
+      if (message.action === 'SEND_TO_OBSIDIAN') obsidianSent = true;
+      callback({ ok: true });
+    };
+    on.dom.window.document.getElementById('btn-obsidian').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(obsidianSent, true, '点击 Obsidian 按钮未发 SEND_TO_OBSIDIAN');
+
+    // 批量导出按钮触发 BATCH_EXPORT_TABS
+    let batchMessage = null;
+    const batch = bootPopupWithStorage({}, (message) => { if (message.action === 'BATCH_EXPORT_TABS') batchMessage = message; });
+    batch.dom.window.document.dispatchEvent(new batch.dom.window.Event('DOMContentLoaded'));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(batch.dom.window.document.getElementById('btn-batch').disabled, false, '批量按钮应可用');
+    batch.dom.window.document.getElementById('batch-mode').value = 'epub';
+    batch.dom.window.document.getElementById('btn-batch').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(batchMessage, '批量按钮未触发 BATCH_EXPORT_TABS');
+    assert.strictEqual(batchMessage.mode, 'epub', '批量模式未透传');
+
+    // .actions 6 按钮顺序与网格不变
+    const ids = Array.from(batch.dom.window.document.querySelectorAll('.actions button')).map((b) => b.id);
+    assert.deepStrictEqual(ids, ['btn-markdown', 'btn-copy', 'btn-pdf', 'btn-html', 'btn-epub', 'btn-long-png']);
+    const css = fs.readFileSync(path.join(SRC, 'popup', 'popup.css'), 'utf8');
+    assert.ok(/\.actions\s*\{[^}]*grid-template-columns:\s*1fr 1fr/s.test(css), '操作区不是两列网格');
+  });
+
   await test('TC-36：打包配置排除 .tmp* / __pycache__ 且版本命名正确', () => {
     const packSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'pack.js'), 'utf8');
     assert.ok(/\.tmp-chrome-profile/.test(packSrc), 'pack.js 未排除 .tmp-chrome-profile');
     assert.ok(/__pycache__/.test(packSrc), 'pack.js 未排除 __pycache__');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(manifest.version, '1.3.0');
+    assert.strictEqual(manifest.version, '1.3.1');
     assert.ok(packSrc.includes('wechat-article-exporter-v'), '打包命名规则缺失');
     // 若已执行过 npm run pack，进一步校验产物内容与排除项
     const distDir = path.join(ROOT, 'dist');
     if (fs.existsSync(distDir)) {
       const JSZip = require(path.join(SRC, 'libs', 'jszip.min.js'));
-      const srcZipPath = path.join(distDir, 'wechat-article-exporter-v1.3.0-source.zip');
+      const srcZipPath = path.join(distDir, 'wechat-article-exporter-v1.3.1-source.zip');
       if (fs.existsSync(srcZipPath)) {
         return JSZip.loadAsync(fs.readFileSync(srcZipPath)).then((zip) => {
           const names = Object.keys(zip.files);

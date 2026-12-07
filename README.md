@@ -15,7 +15,7 @@
 
 零构建：改完代码在 `chrome://extensions/` 刷新扩展即可，不需要 npm build。
 
-> **v1.3.0 新增**：架构零构建模块化拆分（`content.js` 从 102KB 降至约 25KB）；CDP 静默 PDF（免打印框）+ 单页无分页长 PDF + 三档排版预设 + 目录书签；右键菜单 / 全局快捷键 / 局部选区剪藏 / 隔离 Toast / 导出历史去重；独立设置页（自定义文件名与 Front Matter 模板、Obsidian 一键直达、BYOK AI 摘要打标）；多标签页批量 ZIP / 合并 EPUB 合集 / 公众号合集页队列导出；知乎 / 掘金 / 少数派 / CSDN 多站点适配与中英 i18n。隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+> **v1.3.1 新增**：多站点全链路接线（知乎 / 掘金 / 少数派 / CSDN 端到端导出）、右键菜单与快捷键修复（五大站点覆盖 / 完整设置透传 / 剪贴板真实写入 / 静默 PDF 优先）、Popup 历史去重提示条与批量导出入口、导出历史去重记录修复。v1.3.0 基线：架构零构建模块化拆分（`content.js` 从 102KB 降至约 25KB）；CDP 静默 PDF（免打印框）+ 单页无分页长 PDF + 三档排版预设 + 目录书签；右键菜单 / 全局快捷键 / 局部选区剪藏 / 隔离 Toast / 导出历史去重；独立设置页（自定义文件名与 Front Matter 模板、Obsidian 一键直达、BYOK AI 摘要打标）；多标签页批量 ZIP / 合并 EPUB 合集 / 公众号合集页队列导出；知乎 / 掘金 / 少数派 / CSDN 多站点适配与中英 i18n。隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 >
 > **v1.2.0 新增**：内联粗体/斜体/删除线/高亮保留，封面与摘要提取，音视频/名片/引用卡片占位，
 > 图片消息（小绿书）适配，可选精选评论，以及 Copy MD、离线 HTML、EPUB 3、WebP 转 PNG、全页长图 PNG。
@@ -34,7 +34,7 @@ wechat_article_exporter/
 │   ├── design_and_test_plan.md      # v1.0/v1.1 设计与测试方案
 │   └── v1.2_extension_implementation_plan.md # v1.2 功能扩展实施规格
 ├── src/                             # ← 加载已解压扩展时选这个目录
-│   ├── manifest.json                # MV3 清单与权限（v1.3.0 / i18n / 多站点）
+│   ├── manifest.json                # MV3 清单与权限（v1.3.1 / i18n / 多站点）
 │   ├── background.js                # Service Worker：跨域拉图 / CDP 静默 PDF 与长图 / 右键 / 快捷键 / AI / 批量调度
 │   ├── content.js                   # 内容脚本：仅编排与消息路由（从 102KB 瘦身为约 25KB）
 │   ├── core/                        # 通用核心：utils / images / extractor / history
@@ -165,7 +165,7 @@ npm run test:layout  # 排版度量：真实 Chrome 打印 + PyMuPDF 量指标
 npm run test:all     # 两者都跑
 npm run test:convert # 离线转换，产物在 tests/output/*.md
 npm run icons        # 重新生成图标
-npm run pack         # 打包 dist/wechat-article-exporter-v1.3.0.zip
+npm run pack         # 打包 dist/wechat-article-exporter-v1.3.1.zip
 ```
 
 ### 5.1 自动化覆盖
