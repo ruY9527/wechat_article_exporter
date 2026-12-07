@@ -13,12 +13,17 @@
   var RELEASES = REPO + '/releases/latest';
   var RELEASES_API = 'https://api.github.com/repos/ruY9527/wechat_article_exporter/releases?per_page=10';
 
-  /** 内置版本清单（离线或 GitHub API 限流时兜底，线上自动与真实 Releases 合并） */
+  /**
+   * 内置版本清单（离线或 GitHub API 限流时兜底）。
+   * 注意：hasRelease=true 表示已在 GitHub 打标签并发布 Release 资产；
+   * 历史里程碑版本（未单独发 Release）的下载按钮自动指向 Releases 页面或主分支 ZIP，绝不产生 404 死链。
+   */
   var RELEASE_CATALOG = [
     {
       tag: 'v1.3.1',
       date: '2026-12-07',
       latest: true,
+      hasRelease: true,
       zh: {
         badge: '最新推荐',
         title: 'v1.3.1 — 运行时集成与长图/顺序全面修复',
@@ -46,10 +51,11 @@
       tag: 'v1.3.0',
       date: '2026-12-07',
       latest: false,
+      hasRelease: false,
       zh: {
-        badge: '大版本更新',
+        badge: '已合入 v1.3.1',
         title: 'v1.3.0 — 静默 PDF、效率工作流、批量归档与多站点适配',
-        summary: '零构建模块化瘦身，新增 CDP 静默 PDF、单页长 PDF、右键菜单与快捷键、局部选区剪藏、独立设置页、Obsidian 直达、BYOK AI 摘要、批量导出与 5 大平台适配。',
+        summary: '零构建模块化瘦身，新增 CDP 静默 PDF、单页长 PDF、右键菜单与快捷键、局部选区剪藏、独立设置页、Obsidian 直达、BYOK AI 摘要、批量导出与 5 大平台适配。（本版本全部功能已包含在 v1.3.1 正式包中）',
         notes: [
           'PDF 升级：CDP 静默导出、单页无分页长 PDF、紧凑/标准/大字三档预设与目录书签',
           '效率交互：右键菜单、全局快捷键、划词选区剪藏与导出历史自动去重提醒',
@@ -58,9 +64,9 @@
         ]
       },
       en: {
-        badge: 'Major',
+        badge: 'Included in v1.3.1',
         title: 'v1.3.0 — Silent PDF, Power Workflows, Batch Archive & Multi-Site',
-        summary: 'Modular zero-build refactor plus CDP silent PDF, single-page PDF, context menus/shortcuts, selection clipping, options page, Obsidian, BYOK AI, batch export and 5 sites.',
+        summary: 'Modular zero-build refactor plus CDP silent PDF, single-page PDF, context menus/shortcuts, selection clipping, options page, Obsidian, BYOK AI, batch export and 5 sites. (All features included in v1.3.1)',
         notes: [
           'Silent CDP PDF, single-page long PDF, compact/standard/large presets and PDF outlines',
           'Context menu, keyboard shortcuts, selection clipping and export history deduplication',
@@ -73,10 +79,11 @@
       tag: 'v1.2.0',
       date: '2026-11-22',
       latest: false,
+      hasRelease: false,
       zh: {
-        badge: '多格式扩展',
+        badge: '已合入 v1.3.1',
         title: 'v1.2.0 — 离线 HTML、EPUB 3 电子书、长图 PNG 与解析补全',
-        summary: '在 Markdown 与 PDF 基础上新增一键复制 Markdown、单文件离线 HTML、EPUB 3、全页长图 PNG 与 WebP 转 PNG，全面补齐微信富文本解析细节。',
+        summary: '在 Markdown 与 PDF 基础上新增一键复制 Markdown、单文件离线 HTML、EPUB 3、全页长图 PNG 与 WebP 转 PNG，全面补齐微信富文本解析细节。（已包含在 v1.3.1 正式包中）',
         notes: [
           '新增一键复制 Markdown、Base64 内联单文件离线 HTML、标准 EPUB 3 与全页长图 PNG',
           '保留粗体/斜体/删除线/高亮内联语义，自动提取封面图与文章摘要',
@@ -85,9 +92,9 @@
         ]
       },
       en: {
-        badge: 'Formats',
+        badge: 'Included in v1.3.1',
         title: 'v1.2.0 — Offline HTML, EPUB 3, Long PNG & Richer Parsing',
-        summary: 'Added Copy MD, single-file offline HTML, EPUB 3, full-page PNG and WebP-to-PNG conversion alongside richer inline semantic parsing.',
+        summary: 'Added Copy MD, single-file offline HTML, EPUB 3, full-page PNG and WebP-to-PNG conversion alongside richer inline semantic parsing. (Included in v1.3.1)',
         notes: [
           'Added Copy Markdown, inline Base64 offline HTML, EPUB 3 and full-page PNG export',
           'Preserved inline bold/italic/strikethrough/highlight styles plus cover and summary metadata',
@@ -100,6 +107,7 @@
       tag: 'v1.1.0',
       date: '2026-11-22',
       latest: false,
+      hasRelease: true,
       zh: {
         badge: '排版重构',
         title: 'v1.1.0 — PDF 排版引擎重构与量化质量闸门',
@@ -125,8 +133,9 @@
       tag: 'v1.0.0',
       date: '2026-11-22',
       latest: false,
+      hasRelease: false,
       zh: {
-        badge: '初始版本',
+        badge: '历史里程碑',
         title: 'v1.0.0 — 首个正式版本发布',
         summary: '零构建 Manifest V3 Chrome 扩展，支持微信公众号文章一键导出 Markdown（含本地图片 ZIP / 纯 .md）与打印高保真 PDF。',
         notes: [
@@ -136,7 +145,7 @@
         ]
       },
       en: {
-        badge: 'Initial',
+        badge: 'Milestone',
         title: 'v1.0.0 — Initial Release',
         summary: 'Zero-build Manifest V3 Chrome extension for exporting WeChat Official Account articles to Markdown (local image ZIP / plain .md) and clean PDF.',
         notes: [
@@ -387,10 +396,20 @@
     document.querySelectorAll('a[data-dynamic="repo"]').forEach(function (a) { a.href = REPO; });
   }
 
-  function defaultReleaseUrls(tag) {
+  var MAIN_ZIP = REPO + '/archive/refs/heads/main.zip';
+
+  function defaultReleaseUrls(item) {
+    if (!item || !item.hasRelease) {
+      return {
+        extUrl: REPO + '/releases',
+        srcUrl: MAIN_ZIP,
+        tagUrl: REPO + '/releases'
+      };
+    }
+    var tag = item.tag;
     return {
       extUrl: REPO + '/releases/download/' + tag + '/wechat-article-exporter-' + tag + '.zip',
-      srcUrl: REPO + '/releases/download/' + tag + '/wechat-article-exporter-' + tag + '-source.zip',
+      srcUrl: REPO + '/archive/refs/tags/' + tag + '.zip',
       tagUrl: REPO + '/releases/tag/' + tag
     };
   }
@@ -405,7 +424,7 @@
 
     var lang = currentLang();
     var copy = item[lang] || item.zh;
-    var urls = defaultReleaseUrls(item.tag);
+    var urls = defaultReleaseUrls(item);
     var extUrl = item.extUrl || urls.extUrl;
     var srcUrl = item.srcUrl || urls.srcUrl;
     var tagUrl = item.tagUrl || urls.tagUrl;
@@ -434,16 +453,22 @@
     }
     if (extEl) {
       extEl.href = extUrl;
-      extEl.textContent = (lang === 'en' ? 'Download Extension ' : '下载扩展包 ') + item.tag + ' (.zip)';
+      extEl.textContent = item.hasRelease
+        ? ((lang === 'en' ? 'Download Extension ' : '下载扩展包 ') + item.tag + ' (.zip)')
+        : (lang === 'en' ? 'Go to Latest Release' : '前往最新正式版下载');
     }
     if (srcEl) {
       srcEl.href = srcUrl;
-      srcEl.textContent = (lang === 'en' ? 'Download Source ' : '下载源码包 ') + item.tag;
+      srcEl.textContent = item.hasRelease
+        ? ((lang === 'en' ? 'Download Source ' : '下载源码包 ') + item.tag)
+        : (lang === 'en' ? 'Download main branch (.zip)' : '下载最新源码 (main.zip)');
     }
     if (tagEl) tagEl.href = tagUrl;
     if (step1Btn) {
       step1Btn.href = extUrl;
-      step1Btn.textContent = (lang === 'en' ? 'Download ' : '立即下载 ') + item.tag;
+      step1Btn.textContent = item.hasRelease
+        ? ((lang === 'en' ? 'Download ' : '立即下载 ') + item.tag)
+        : (lang === 'en' ? 'View Releases' : '前往 Releases 下载');
     }
   }
 
@@ -487,9 +512,12 @@
             var extAsset = assets.find(function (a) { return /\.zip$/i.test(a.name) && !/-source\.zip$/i.test(a.name); });
             var srcAsset = assets.find(function (a) { return /-source\.zip$/i.test(a.name); });
             var date = (rel.published_at || rel.created_at || '').slice(0, 10);
+            var safeExtUrl = (extAsset && extAsset.browser_download_url) || rel.html_url;
+            var safeSrcUrl = (srcAsset && srcAsset.browser_download_url) || rel.zipball_url || (REPO + '/archive/refs/tags/' + tag + '.zip');
             if (byTag[tag]) {
-              if (extAsset && extAsset.browser_download_url) byTag[tag].extUrl = extAsset.browser_download_url;
-              if (srcAsset && srcAsset.browser_download_url) byTag[tag].srcUrl = srcAsset.browser_download_url;
+              byTag[tag].hasRelease = true;
+              byTag[tag].extUrl = safeExtUrl;
+              byTag[tag].srcUrl = safeSrcUrl;
               if (rel.html_url) byTag[tag].tagUrl = rel.html_url;
               if (date) byTag[tag].date = date;
             } else {
@@ -499,8 +527,9 @@
                 tag: tag,
                 date: date,
                 latest: false,
-                extUrl: extAsset ? extAsset.browser_download_url : undefined,
-                srcUrl: srcAsset ? srcAsset.browser_download_url : undefined,
+                hasRelease: true,
+                extUrl: safeExtUrl,
+                srcUrl: safeSrcUrl,
                 tagUrl: rel.html_url || undefined,
                 zh: { badge: 'GitHub Release', title: rel.name || tag, summary: lines[0] || ('GitHub Release ' + tag), notes: lines.slice(1) },
                 en: { badge: 'GitHub Release', title: rel.name || tag, summary: lines[0] || ('GitHub Release ' + tag), notes: lines.slice(1) }
