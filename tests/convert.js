@@ -67,6 +67,20 @@ function createPage(html, url) {
   injectScript(window, path.join(SRC, 'libs', 'turndown.js'));
   injectScript(window, path.join(SRC, 'libs', 'turndown-plugin-gfm.js'));
   injectScript(window, path.join(SRC, 'libs', 'jszip.min.js'));
+  injectScript(window, path.join(SRC, 'converters', 'html.js'));
+  injectScript(window, path.join(SRC, 'converters', 'epub.js'));
+  injectScript(window, path.join(SRC, 'core', 'utils.js'));
+  injectScript(window, path.join(SRC, 'core', 'images.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'wechat.js'));
+  injectScript(window, path.join(SRC, 'core', 'extractor.js'));
+  injectScript(window, path.join(SRC, 'core', 'history.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'zhihu.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'juejin.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'sspai.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'csdn.js'));
+  injectScript(window, path.join(SRC, 'adapters', 'registry.js'));
+  injectScript(window, path.join(SRC, 'converters', 'markdown.js'));
+  injectScript(window, path.join(SRC, 'converters', 'pdf.js'));
   injectScript(window, path.join(SRC, 'content.js'));
 
   return dom;

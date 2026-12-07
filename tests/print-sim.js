@@ -86,8 +86,13 @@ async function buildPrintHtml(fixtureName, opts) {
     window.setImmediate = (fn, ...args) => window.setTimeout(() => fn(...args), 0);
     window.clearImmediate = (id) => window.clearTimeout(id);
   }
-  ['libs/turndown.js', 'libs/turndown-plugin-gfm.js', 'libs/jszip.min.js', 'content.js']
-    .forEach((file) => window.eval(fs.readFileSync(path.join(SRC, file), 'utf8')));
+  [
+    'libs/turndown.js', 'libs/turndown-plugin-gfm.js', 'libs/jszip.min.js',
+    'converters/html.js', 'converters/epub.js',
+    'core/utils.js', 'core/images.js', 'adapters/wechat.js', 'core/extractor.js',
+    'core/history.js', 'adapters/zhihu.js', 'adapters/juejin.js', 'adapters/sspai.js',
+    'adapters/csdn.js', 'adapters/registry.js', 'converters/markdown.js', 'converters/pdf.js', 'content.js'
+  ].forEach((file) => window.eval(fs.readFileSync(path.join(SRC, file), 'utf8')));
 
   const api = window.__WX_EXPORTER_INTERNALS__;
   const printCss = api.buildPrintStyleSheet();

@@ -15,6 +15,8 @@
 
 零构建：改完代码在 `chrome://extensions/` 刷新扩展即可，不需要 npm build。
 
+> **v1.3.0 新增**：架构零构建模块化拆分（`content.js` 从 102KB 降至约 25KB）；CDP 静默 PDF（免打印框）+ 单页无分页长 PDF + 三档排版预设 + 目录书签；右键菜单 / 全局快捷键 / 局部选区剪藏 / 隔离 Toast / 导出历史去重；独立设置页（自定义文件名与 Front Matter 模板、Obsidian 一键直达、BYOK AI 摘要打标）；多标签页批量 ZIP / 合并 EPUB 合集 / 公众号合集页队列导出；知乎 / 掘金 / 少数派 / CSDN 多站点适配与中英 i18n。隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+>
 > **v1.2.0 新增**：内联粗体/斜体/删除线/高亮保留，封面与摘要提取，音视频/名片/引用卡片占位，
 > 图片消息（小绿书）适配，可选精选评论，以及 Copy MD、离线 HTML、EPUB 3、WebP 转 PNG、全页长图 PNG。
 > `debugger` 仅声明在 `optional_permissions`，只在用户点击长图导出并同意后使用，截图结束立即 detach。
@@ -32,18 +34,20 @@ wechat_article_exporter/
 │   ├── design_and_test_plan.md      # v1.0/v1.1 设计与测试方案
 │   └── v1.2_extension_implementation_plan.md # v1.2 功能扩展实施规格
 ├── src/                             # ← 加载已解压扩展时选这个目录
-│   ├── manifest.json                # MV3 清单与权限
-│   ├── background.js                # Service Worker：跨域拉图 / 下载兜底 / 偏好读写
-│   ├── content.js                   # 内容脚本：DOM 提取、清洗、MD 转换、ZIP、PDF 打印
-│   ├── converters/
-│   │   ├── html.js                  # 单文件离线 HTML 转换器（零构建）
-│   │   └── epub.js                  # EPUB 3 打包与严格 XHTML 序列化
+│   ├── manifest.json                # MV3 清单与权限（v1.3.0 / i18n / 多站点）
+│   ├── background.js                # Service Worker：跨域拉图 / CDP 静默 PDF 与长图 / 右键 / 快捷键 / AI / 批量调度
+│   ├── content.js                   # 内容脚本：仅编排与消息路由（从 102KB 瘦身为约 25KB）
+│   ├── core/                        # 通用核心：utils / images / extractor / history
+│   ├── adapters/                    # 站点适配：registry / wechat / zhihu / juejin / sspai / csdn
+│   ├── converters/                  # 转换器：markdown / pdf / html / epub（含多章节合集 EPUB）
+│   ├── options/                     # 独立设置页：模板 / PDF / Obsidian / BYOK AI / 历史
+│   ├── _locales/                    # i18n：zh_CN 与 en 双语文案
 │   ├── popup/
-│   │   ├── popup.html               # 弹窗 UI
+│   │   ├── popup.html               # 弹窗 UI（6 按钮 + 设置入口）
 │   │   ├── popup.css                # 弹窗样式
 │   │   └── popup.js                 # 页面判定、选项持久化、进度展示
 │   ├── styles/
-│   │   └── print.css                # 打印样式参考副本（运行时的真源在 content.js）
+│   │   └── print.css                # 打印样式参考副本（运行时的真源在 converters/pdf.js）
 │   ├── libs/
 │   │   ├── turndown.js              # 7.2.0（本地静态引入）
 │   │   ├── turndown-plugin-gfm.js   # 1.0.2
@@ -161,7 +165,7 @@ npm run test:layout  # 排版度量：真实 Chrome 打印 + PyMuPDF 量指标
 npm run test:all     # 两者都跑
 npm run test:convert # 离线转换，产物在 tests/output/*.md
 npm run icons        # 重新生成图标
-npm run pack         # 打包 dist/wechat-article-exporter-v1.2.0.zip
+npm run pack         # 打包 dist/wechat-article-exporter-v1.3.0.zip
 ```
 
 ### 5.1 自动化覆盖

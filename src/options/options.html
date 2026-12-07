@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>公众号文章导出助手 · 设置</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="page-head">
+        <h1>公众号文章导出助手 · 设置</h1>
+        <p>所有设置仅保存在本地浏览器（chrome.storage.local），不会上传到任何服务器。</p>
+      </header>
+
+      <form id="options-form">
+        <!-- 1. 常规解析 -->
+        <section class="card">
+          <h2>常规解析</h2>
+          <label class="row"><input type="checkbox" id="bundleImages" /> <span>导出 Markdown 时打包本地图片（ZIP）</span></label>
+          <label class="row"><input type="checkbox" id="frontMatter" /> <span>生成 YAML Front Matter 元信息头</span></label>
+          <label class="row"><input type="checkbox" id="convertWebp" /> <span>WebP 自动转 PNG</span></label>
+          <label class="row"><input type="checkbox" id="keepMediaPlaceholders" /> <span>保留音视频/卡片占位提示</span></label>
+          <label class="row"><input type="checkbox" id="includeComments" /> <span>附带导出精选评论</span></label>
+        </section>
+
+        <!-- 2. 文件名与 Front Matter 模板 -->
+        <section class="card">
+          <h2>文件名与 Front Matter 模板</h2>
+          <label class="field">
+            <span>文件名模板</span>
+            <input type="text" id="filenameTemplate" placeholder="{{title}}" />
+            <small>可用占位符：{{title}} / {{date}} / {{account}} / {{author}} / {{site}}。渲染后自动清洗为合法文件名。</small>
+          </label>
+          <label class="field">
+            <span>自定义标签（逗号分隔）</span>
+            <input type="text" id="customTags" placeholder="例如：技术, 阅读, 归档" />
+            <small>写入 Front Matter 的 tags 数组。</small>
+          </label>
+          <label class="field">
+            <span>额外 YAML 行</span>
+            <textarea id="extraFrontMatter" rows="3" placeholder="category: 技术&#10;status: 已读"></textarea>
+            <small>逐行追加到 Front Matter（需为合法 YAML）。</small>
+          </label>
+        </section>
+
+        <!-- 3. PDF 排版 -->
+        <section class="card">
+          <h2>PDF 排版</h2>
+          <label class="row"><input type="checkbox" id="pdfSilentMode" /> <span>静默导出 PDF（通过 CDP，无需弹窗；拒绝授权时自动回退打印预览）</span></label>
+          <label class="field">
+            <span>排版预设</span>
+            <select id="pdfPreset">
+              <option value="compact">紧凑（9.5pt / 边距 10mm 12mm）</option>
+              <option value="standard">标准（11pt / 边距 16mm 18mm）</option>
+              <option value="large">大字（13pt / 边距 18mm 20mm）</option>
+            </select>
+          </label>
+          <label class="row"><input type="checkbox" id="pdfSinglePage" /> <span>单页无分页长 PDF（超过 200 英寸自动回退分页）</span></label>
+          <label class="row"><input type="checkbox" id="pdfOutline" /> <span>生成目录书签（Document Outline）</span></label>
+        </section>
+
+        <!-- 4. Obsidian -->
+        <section class="card">
+          <h2>Obsidian 知识库</h2>
+          <label class="row"><input type="checkbox" id="obsidianEnabled" /> <span>启用 Obsidian 一键直达</span></label>
+          <label class="field"><span>仓库名（Vault）</span><input type="text" id="obsidianVault" placeholder="MyVault" /></label>
+          <label class="field"><span>目标文件夹</span><input type="text" id="obsidianFolder" placeholder="Clippings/" /></label>
+          <label class="field">
+            <span>写入方式</span>
+            <select id="obsidianMode">
+              <option value="uri">Obsidian URI（obsidian://new，超长正文走剪贴板）</option>
+              <option value="rest-api">Local REST API（PUT /vault/…，需 Token）</option>
+            </select>
+          </label>
+          <label class="field"><span>REST API 地址</span><input type="text" id="obsidianRestUrl" placeholder="http://127.0.0.1:27123" /></label>
+          <label class="field"><span>REST API Token</span><input type="password" id="obsidianRestToken" placeholder="（仅本地保存）" /></label>
+          <p class="note">REST 模式会在首次使用时按需申请本地域名权限，不会默认放开主机权限。</p>
+        </section>
+
+        <!-- 5. BYOK AI -->
+        <section class="card">
+          <h2>BYOK AI 摘要与打标</h2>
+          <label class="row"><input type="checkbox" id="aiEnabled" /> <span>启用 AI 摘要（默认关闭；失败/超时不中断导出）</span></label>
+          <label class="field"><span>API Base URL</span><input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" /></label>
+          <label class="field"><span>API Key</span><input type="password" id="aiApiKey" placeholder="（仅本地保存）" /></label>
+          <label class="field"><span>模型</span><input type="text" id="aiModel" placeholder="deepseek-chat" /></label>
+          <label class="field"><span>送入正文的最大字符数</span><input type="number" id="aiMaxChars" min="500" max="50000" step="500" /></label>
+          <div class="actions">
+            <button type="button" id="btn-test-ai">测试连接</button>
+            <span id="ai-test-result" class="result" aria-live="polite"></span>
+          </div>
+          <p class="note">API Key 仅存于本机 chrome.storage.local。域名权限在测试或首次导出时按需申请。</p>
+        </section>
+
+        <!-- 6. 站点开关与历史 -->
+        <section class="card">
+          <h2>站点开关与历史</h2>
+          <p class="note">多站点适配器与导出历史请见扩展说明；导出历史最多保留 300 条，按 URL 归一化去重。</p>
+          <div class="actions">
+            <button type="button" id="btn-clear-history" class="danger">清空导出历史</button>
+            <span id="history-result" class="result" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <div class="save-bar">
+          <button type="submit" id="btn-save" class="primary">保存设置</button>
+          <span id="save-result" class="result" aria-live="polite"></span>
+        </div>
+      </form>
+    </div>
+    <script src="options.js"></script>
+  </body>
+</html>

@@ -44,10 +44,11 @@ async function test(name, fn) {
 function loadBackground(config) {
   const cfg = config || {};
   const storage = cfg.storage || {};
-  const listeners = { message: [], installed: [] };
+  const listeners = { message: [], installed: [], menuClick: [], command: [] };
   const downloads = [];
   const debuggerCalls = [];
   const tabMessages = [];
+  const menuCreations = [];
 
   const chromeStub = {
     runtime: {
@@ -78,8 +79,17 @@ function loadBackground(config) {
       }
     },
     tabs: {
+      async query(queryInfo) {
+        if (cfg.onQuery) return cfg.onQuery(queryInfo);
+        return cfg.tabs || [];
+      },
       async sendMessage(tabId, message) {
         tabMessages.push({ tabId, message });
+        if (cfg.onTabMessage) return cfg.onTabMessage(tabId, message);
+        if (cfg.tabErrorFor && cfg.tabErrorFor.indexOf(tabId) >= 0) return { ok: false, error: '采集失败' };
+        if (message && message.action === 'EXTRACT_FOR_BATCH') {
+          return { ok: true, article: { title: '文章' + tabId, account: '账号A', markdown: '# 文章' + tabId + '\n正文', url: 'https://mp.weixin.qq.com/s/' + tabId } };
+        }
         return { ok: true };
       }
     },
@@ -98,6 +108,13 @@ function loadBackground(config) {
         debuggerCalls.push('detach');
         if (cfg.detachError) throw new Error(cfg.detachError);
       }
+    },
+    contextMenus: {
+      create(info) { menuCreations.push(info); },
+      onClicked: { addListener: (fn) => listeners.menuClick.push(fn) }
+    },
+    commands: {
+      onCommand: { addListener: (fn) => listeners.command.push(fn) }
     }
   };
 
@@ -105,6 +122,7 @@ function loadBackground(config) {
     chrome: chromeStub,
     fetch: cfg.fetch || (async () => { throw new Error('fetch 未桩'); }),
     AbortController,
+    URL,
     btoa,
     atob,
     Uint8Array,
@@ -138,7 +156,7 @@ function loadBackground(config) {
     });
   }
 
-  return { sandbox, storage, downloads, debuggerCalls, tabMessages, listeners, dispatch };
+  return { sandbox, storage, downloads, debuggerCalls, tabMessages, listeners, dispatch, menuCreations };
 }
 
 /* ------------------------------------------------------------------ */
@@ -322,7 +340,7 @@ function errorResponse(status) {
     assert.strictEqual(bg.downloads.length, 0);
   });
 
-  await test('GET_SETTINGS 返回五项规范化默认值', async () => {
+  await test('GET_SETTINGS 返回规范化默认值（含 Phase 4 新设置项）', async () => {
     const bg = loadBackground();
     const resp = await bg.dispatch({ action: 'GET_SETTINGS' });
     assert.strictEqual(resp.ok, true);
@@ -332,6 +350,14 @@ function errorResponse(status) {
     assert.strictEqual(resp.settings.convertWebp, false);
     assert.strictEqual(resp.settings.keepMediaPlaceholders, true);
     assert.strictEqual(resp.settings.includeComments, false);
+    assert.strictEqual(resp.settings.pdfSilentMode, true);
+    assert.strictEqual(resp.settings.pdfPreset, 'standard');
+    assert.strictEqual(resp.settings.pdfSinglePage, false);
+    assert.strictEqual(resp.settings.pdfOutline, true);
+    assert.strictEqual(resp.settings.filenameTemplate, '{{title}}');
+    assert.strictEqual(resp.settings.obsidianMode, 'uri');
+    assert.strictEqual(resp.settings.aiEnabled, false);
+    assert.strictEqual(resp.settings.aiMaxChars, 8000);
   });
 
   await test('SET_SETTINGS 合并写入并可被 GET_SETTINGS 读回', async () => {
@@ -401,6 +427,220 @@ function errorResponse(status) {
     assert.strictEqual(resp.ok, false);
     assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'download', 'detach']);
     assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_LONG_PNG');
+  });
+
+  await test('TC-24：PRINT_SILENT_PDF 标准分页顺序与 printToPDF 参数', async () => {
+    let captured = null;
+    const bg = loadBackground({ onCapture: (_d, method, options) => { captured = { method, options }; } });
+    const resp = await bg.dispatch({
+      action: 'PRINT_SILENT_PDF', tabId: 11,
+      filename: '测试文章.pdf',
+      pdfPreset: 'standard',
+      pdfSinglePage: false,
+      pdfOutline: true,
+      contentHeightPx: 3000
+    });
+    assert.strictEqual(resp.ok, true);
+    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'download', 'detach']);
+    assert.strictEqual(captured.method, 'Page.printToPDF');
+    assert.strictEqual(captured.options.displayHeaderFooter, false);
+    assert.strictEqual(captured.options.generateDocumentOutline, true);
+    assert.strictEqual(captured.options.printBackground, true);
+    assert.strictEqual(captured.options.preferCSSPageSize, true);
+    assert.strictEqual(captured.options.paperWidth, 8.27);
+    assert.strictEqual(captured.options.paperHeight, 11.69);
+    assert.ok(Math.abs(captured.options.marginLeft - 18 / 25.4) < 0.001, 'standard 左边距错误');
+    assert.strictEqual(bg.downloads.length, 1);
+    assert.ok(bg.downloads[0].url.startsWith('data:application/pdf;base64,'));
+    assert.strictEqual(bg.downloads[0].filename, '测试文章.pdf');
+    assert.strictEqual(bg.tabMessages.length, 1);
+    assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_PDF_PRINT');
+  });
+
+  await test('TC-24：单页长 PDF 高度换算与 200 英寸上限回退', async () => {
+    let captured = null;
+    const bg = loadBackground({ onCapture: (_d, _m, options) => { captured = options; } });
+    const resp = await bg.dispatch({
+      action: 'PRINT_SILENT_PDF', tabId: 12,
+      filename: '长文.pdf', pdfPreset: 'compact',
+      pdfSinglePage: true, pdfOutline: false,
+      contentHeightPx: 9600 // 9600/96 + 0.8 = 100.8 英寸
+    });
+    assert.strictEqual(resp.ok, true);
+    assert.strictEqual(resp.fellBackToPaged, false);
+    assert.strictEqual(captured.preferCSSPageSize, false);
+    assert.ok(Math.abs(captured.paperHeight - 100.8) < 0.01, '单页高度换算错误');
+    assert.strictEqual(captured.generateDocumentOutline, false);
+
+    const bg2 = loadBackground({ onCapture: (_d, _m, options) => { captured = options; } });
+    const resp2 = await bg2.dispatch({
+      action: 'PRINT_SILENT_PDF', tabId: 13,
+      filename: '超长.pdf', pdfSinglePage: true, pdfOutline: true,
+      contentHeightPx: 30000 // 312.8 英寸 > 200
+    });
+    assert.strictEqual(resp2.ok, true);
+    assert.strictEqual(resp2.fellBackToPaged, true);
+    assert.strictEqual(captured.paperHeight, 11.69, '超长应回退标准 A4 分页');
+  });
+
+  await test('TC-24：printToPDF 抛错仍 detach 并通知页面清理', async () => {
+    const bg = loadBackground({ captureError: '模拟 PDF 渲染崩溃' });
+    const resp = await bg.dispatch({
+      action: 'PRINT_SILENT_PDF', tabId: 14,
+      filename: '异常.pdf', pdfSinglePage: false
+    });
+    assert.strictEqual(resp.ok, false);
+    assert.ok(/模拟 PDF 渲染崩溃/.test(resp.error));
+    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'detach']);
+    assert.strictEqual(bg.downloads.length, 0);
+    assert.strictEqual(bg.tabMessages.length, 1);
+    assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_PDF_PRINT');
+  });
+
+  await test('TC-27：右键菜单注册 6 项且 onCommand 正确路由 action', async () => {
+    const bg = loadBackground();
+    // onInstalled 注册菜单
+    bg.listeners.installed[0]();
+    const childMenus = bg.menuCreations.filter((m) => m.parentId === 'wx-exporter-parent');
+    assert.strictEqual(childMenus.length, 6, '应注册 6 个子菜单');
+    const actions = childMenus.map((m) => m.id).sort().join(',');
+    assert.strictEqual(actions, [
+      'ctx-copy-md', 'ctx-export-epub', 'ctx-export-html',
+      'ctx-export-md', 'ctx-export-pdf', 'ctx-export-selection'
+    ].sort().join(','));
+    const selectionMenu = childMenus.find((m) => m.id === 'ctx-export-selection');
+    assert.strictEqual(Array.from(selectionMenu.contexts).join(','), 'selection');
+    assert.strictEqual(bg.listeners.menuClick.length, 1, 'onClicked 未注册');
+    assert.strictEqual(bg.listeners.command.length, 1, 'onCommand 未注册');
+
+    // 右键点击路由
+    const beforeCount = bg.tabMessages.length;
+    bg.listeners.menuClick[0]({ menuItemId: 'ctx-copy-md' }, { id: 42 });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(bg.tabMessages.length > beforeCount, '右键点击应转发消息到标签页');
+    assert.strictEqual(
+      bg.tabMessages.filter((m) => m.message.action === 'COPY_MARKDOWN').length >= 1,
+      true,
+      '右键复制应路由 COPY_MARKDOWN'
+    );
+
+    // 快捷键路由
+    const cmdCount = bg.tabMessages.length;
+    bg.listeners.command[0]('export-pdf', { id: 77 });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(
+      bg.tabMessages.slice(cmdCount).some((m) => m.message.action === 'EXPORT_PDF'),
+      'export-pdf 命令应路由 EXPORT_PDF'
+    );
+  });
+
+  await test('TC-30：GENERATE_AI_SUMMARY 合法 JSON 解析写入', async () => {
+    const aiPayload = {
+      choices: [{ message: { content: JSON.stringify({
+        summary: '这是一段摘要',
+        bullets: ['要点一', '要点二'],
+        tags: ['技术', '归档']
+      }) } }]
+    };
+    const bg = loadBackground({
+      storage: { wxExporterSettings: { aiEnabled: true, aiApiKey: 'sk-test', aiBaseUrl: 'https://api.deepseek.com/v1', aiModel: 'deepseek-chat', aiMaxChars: 8000 } },
+      fetch: async (url, opts) => {
+        assert.ok(String(url).endsWith('/chat/completions'), 'AI 端点错误: ' + url);
+        assert.strictEqual(opts.method, 'POST');
+        const body = JSON.parse(opts.body);
+        assert.strictEqual(body.model, 'deepseek-chat');
+        return { ok: true, status: 200, async json() { return aiPayload; } };
+      }
+    });
+    const resp = await bg.dispatch({ action: 'GENERATE_AI_SUMMARY', text: '正文内容'.repeat(100) });
+    assert.strictEqual(resp.ok, true, JSON.stringify(resp));
+    assert.strictEqual(resp.summary, '这是一段摘要');
+    assert.strictEqual(Array.from(resp.bullets).join(','), '要点一,要点二');
+    assert.strictEqual(Array.from(resp.tags).join(','), '技术,归档');
+  });
+
+  await test('TC-30：AI 非 200 / 脏 JSON 未启用时安全降级不抛', async () => {
+    // 未启用
+    const bgOff = loadBackground({ fetch: async () => { throw new Error('不应调用'); } });
+    const off = await bgOff.dispatch({ action: 'GENERATE_AI_SUMMARY', text: 'x' });
+    assert.strictEqual(off.ok, false);
+
+    // 非 200
+    const bgBad = loadBackground({
+      storage: { wxExporterSettings: { aiEnabled: true, aiApiKey: 'sk', aiBaseUrl: 'https://api.deepseek.com/v1' } },
+      fetch: async () => ({ ok: false, status: 500 })
+    });
+    const bad = await bgBad.dispatch({ action: 'GENERATE_AI_SUMMARY', text: 'x' });
+    assert.strictEqual(bad.ok, false);
+    assert.strictEqual(bad.status, 500);
+
+    // 脏 JSON
+    const bgDirty = loadBackground({
+      storage: { wxExporterSettings: { aiEnabled: true, aiApiKey: 'sk', aiBaseUrl: 'https://api.deepseek.com/v1' } },
+      fetch: async () => ({ ok: true, status: 200, async json() { return { choices: [{ message: { content: '这不是 JSON' } }] }; } })
+    });
+    const dirty = await bgDirty.dispatch({ action: 'GENERATE_AI_SUMMARY', text: 'x' });
+    assert.strictEqual(dirty.ok, false);
+    assert.ok(/非 JSON/.test(dirty.error), JSON.stringify(dirty));
+  });
+
+  await test('TC-29：OBSIDIAN_SEND REST PUT 携带 Bearer 头与编码路径', async () => {
+    let captured = null;
+    const bg = loadBackground({
+      storage: { wxExporterSettings: {
+        obsidianEnabled: true, obsidianMode: 'rest-api',
+        obsidianRestUrl: 'http://127.0.0.1:27123', obsidianFolder: 'Clippings/',
+        obsidianRestToken: 'tok123'
+      } },
+      fetch: async (url, opts) => {
+        captured = { url, opts };
+        return { ok: true, status: 204 };
+      }
+    });
+    const resp = await bg.dispatch({
+      action: 'OBSIDIAN_SEND', filename: '我的文章.md', folder: 'Clippings/读书', content: '# 正文'
+    });
+    assert.strictEqual(resp.ok, true, JSON.stringify(resp));
+    assert.strictEqual(captured.opts.method, 'PUT');
+    assert.ok(captured.url.includes('/vault/Clippings/'), 'PUT 路径错误: ' + captured.url);
+    assert.strictEqual(captured.opts.headers.Authorization, 'Bearer tok123');
+    assert.strictEqual(captured.opts.body, '# 正文');
+  });
+
+  await test('TC-32：BATCH_EXPORT_TABS 串行采集、失败跳过并生成索引', async () => {
+    const order = [];
+    const bg = loadBackground({
+      delayMs: 0,
+      tabs: [
+        { id: 1, url: 'https://mp.weixin.qq.com/s/AAA' },
+        { id: 2, url: 'https://example.com/not-supported' },
+        { id: 3, url: 'https://mp.weixin.qq.com/s/CCC' }
+      ],
+      tabErrorFor: [3],
+      onTabMessage: (tabId, message) => {
+        if (message && message.action === 'EXTRACT_FOR_BATCH') {
+          order.push(tabId);
+          if (tabId === 3) return { ok: false, error: '模拟采集失败' };
+          return { ok: true, article: { title: '文章' + tabId, account: '账号A', markdown: '# 文章' + tabId, url: 'https://mp.weixin.qq.com/s/' + tabId } };
+        }
+        return { ok: true };
+      }
+    });
+    const resp = await bg.dispatch({ action: 'BATCH_EXPORT_TABS', delayMs: 0, mode: 'zip' });
+    assert.strictEqual(resp.ok, true, JSON.stringify(resp));
+    assert.strictEqual(resp.summary.total, 2, '仅统计受支持站点标签页');
+    assert.strictEqual(resp.summary.success, 1, '成功数应为 1');
+    assert.strictEqual(resp.summary.failed, 1, '失败数应为 1');
+    assert.strictEqual(resp.articles.length, 1);
+    assert.strictEqual(resp.errors.length, 1);
+    assert.ok(/模拟采集失败/.test(resp.errors[0].error));
+    assert.deepStrictEqual(Array.from(order), [1, 3], '应按顺序串行采集');
+    assert.ok(resp.indexMarkdown.includes('# 批量归档索引'), '缺少索引标题');
+    assert.ok(resp.indexMarkdown.includes('文章1'), '索引缺少成功文章');
+    assert.ok(resp.indexMarkdown.includes('采集失败 1 篇'), '索引未记录失败');
+    // tabMessages 只含两次采集，无并发交叉
+    const extractMsgs = bg.tabMessages.filter((m) => m.message.action === 'EXTRACT_FOR_BATCH');
+    assert.strictEqual(extractMsgs.length, 2);
   });
 
   await test('未知 action 返回 false（不占用异步通道）', async () => {

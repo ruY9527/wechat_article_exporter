@@ -19,7 +19,29 @@ const DEFAULT_SETTINGS = Object.freeze({
   frontMatter: true,           // 生成 YAML Front Matter
   convertWebp: false,          // WebP 图片自动转为 PNG
   keepMediaPlaceholders: true, // 保留音视频/名片/引用卡片占位提示
-  includeComments: false       // 附带导出精选评论
+  includeComments: false,      // 附带导出精选评论
+  // Phase 2：PDF 静默导出 / 排版预设 / 单页长 PDF / 目录书签
+  pdfSilentMode: true,
+  pdfPreset: 'standard',       // compact | standard | large
+  pdfSinglePage: false,
+  pdfOutline: true,
+  // Phase 4：文件名与 Front Matter 模板
+  filenameTemplate: '{{title}}',
+  customTags: '',
+  extraFrontMatter: '',
+  // Phase 4：Obsidian 知识库工作流
+  obsidianEnabled: false,
+  obsidianVault: '',
+  obsidianFolder: 'Clippings/',
+  obsidianMode: 'uri',         // uri | rest-api
+  obsidianRestUrl: 'http://127.0.0.1:27123',
+  obsidianRestToken: '',
+  // Phase 4：BYOK AI 摘要与打标（Key 仅存 chrome.storage.local）
+  aiEnabled: false,
+  aiBaseUrl: 'https://api.deepseek.com/v1',
+  aiApiKey: '',
+  aiModel: 'deepseek-chat',
+  aiMaxChars: 8000
 });
 
 const IMAGE_TIMEOUT_MS = 10000; // 单图 10s 超时（设计文档 4.2）
@@ -147,12 +169,37 @@ async function fetchImage(rawUrl, opts) {
 async function getSettings() {
   const stored = await chrome.storage.local.get('wxExporterSettings');
   const merged = Object.assign({}, DEFAULT_SETTINGS, stored?.wxExporterSettings || {});
+  const str = (value, fallback) => (typeof value === 'string' ? value : fallback);
+  const bool = (value, fallbackTrue) => (fallbackTrue ? value !== false : value === true);
+  const preset = ['compact', 'standard', 'large'].indexOf(merged.pdfPreset) >= 0 ? merged.pdfPreset : 'standard';
+  const obMode = ['uri', 'rest-api'].indexOf(merged.obsidianMode) >= 0 ? merged.obsidianMode : 'uri';
+  let aiMaxChars = Number(merged.aiMaxChars);
+  if (!Number.isFinite(aiMaxChars) || aiMaxChars < 500) aiMaxChars = DEFAULT_SETTINGS.aiMaxChars;
+  if (aiMaxChars > 50000) aiMaxChars = 50000;
   return {
-    bundleImages: merged.bundleImages !== false,
-    frontMatter: merged.frontMatter !== false,
-    convertWebp: merged.convertWebp === true,
-    keepMediaPlaceholders: merged.keepMediaPlaceholders !== false,
-    includeComments: merged.includeComments === true
+    bundleImages: bool(merged.bundleImages, true),
+    frontMatter: bool(merged.frontMatter, true),
+    convertWebp: bool(merged.convertWebp, false),
+    keepMediaPlaceholders: bool(merged.keepMediaPlaceholders, true),
+    includeComments: bool(merged.includeComments, false),
+    pdfSilentMode: bool(merged.pdfSilentMode, true),
+    pdfPreset: preset,
+    pdfSinglePage: bool(merged.pdfSinglePage, false),
+    pdfOutline: bool(merged.pdfOutline, true),
+    filenameTemplate: str(merged.filenameTemplate, DEFAULT_SETTINGS.filenameTemplate) || DEFAULT_SETTINGS.filenameTemplate,
+    customTags: str(merged.customTags, ''),
+    extraFrontMatter: str(merged.extraFrontMatter, ''),
+    obsidianEnabled: bool(merged.obsidianEnabled, false),
+    obsidianVault: str(merged.obsidianVault, ''),
+    obsidianFolder: str(merged.obsidianFolder, DEFAULT_SETTINGS.obsidianFolder),
+    obsidianMode: obMode,
+    obsidianRestUrl: str(merged.obsidianRestUrl, DEFAULT_SETTINGS.obsidianRestUrl),
+    obsidianRestToken: str(merged.obsidianRestToken, ''),
+    aiEnabled: bool(merged.aiEnabled, false),
+    aiBaseUrl: str(merged.aiBaseUrl, DEFAULT_SETTINGS.aiBaseUrl),
+    aiApiKey: str(merged.aiApiKey, ''),
+    aiModel: str(merged.aiModel, DEFAULT_SETTINGS.aiModel),
+    aiMaxChars: aiMaxChars
   };
 }
 
@@ -178,6 +225,127 @@ async function withTimeout(promise, timeoutMs, label) {
     ]);
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Phase 4.4.3：Obsidian Local REST API 写入（URI 模式由 popup 侧直接构造 obsidian://）。
+ * REST 模式：PUT {restUrl}/vault/{encodedPath}，Authorization: Bearer {token}。
+ * 域名走 optional_host_permissions，调用前按需 chrome.permissions.request。
+ * @returns {Promise<{ok:boolean,status?:number,error?:string,requested?:boolean}>}
+ */
+async function obsidianSend(message) {
+  try {
+    const settings = await getSettings();
+    if (!settings.obsidianEnabled || settings.obsidianMode !== 'rest-api') {
+      return { ok: false, error: 'Obsidian REST 模式未启用' };
+    }
+    const base = String(settings.obsidianRestUrl || '').replace(/\/+$/, '');
+    const folder = String(message.folder != null ? message.folder : settings.obsidianFolder || '').replace(/^\/+|\/+$/g, '');
+    const filename = String(message.filename || 'untitled.md').replace(/[\\/:*?"<>|]/g, '_');
+    const vaultPath = (folder ? folder + '/' : '') + filename;
+    const encodedPath = vaultPath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+    const endpoint = base + '/vault/' + encodedPath;
+    const token = String(settings.obsidianRestToken || '');
+    const headers = { 'Content-Type': message.contentType || 'text/markdown' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+
+    // 域名按需申请（optional_host_permissions），绝不写入默认 host_permissions。
+    let requested = false;
+    try {
+      if (chrome.permissions && chrome.permissions.request) {
+        const origin = new URL(base).origin + '/*';
+        requested = await chrome.permissions.request({ origins: [origin] });
+        if (!requested) return { ok: false, error: '用户拒绝了 Obsidian 域名授权', requested: false };
+      }
+    } catch (_) { /* 无 permissions API（测试沙箱）时跳过，继续尝试 */ }
+
+    const body = message.body != null ? message.body : String(message.content || '');
+    const res = await withTimeout(
+      fetch(endpoint, { method: 'PUT', headers, body }),
+      Number(message.timeoutMs) || 10000,
+      'Obsidian REST 写入'
+    );
+    if (!res || !res.ok) {
+      return { ok: false, status: res && res.status, error: 'Obsidian REST 返回 ' + (res && res.status) };
+    }
+    return { ok: true, status: res.status, endpoint, requested };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
+  }
+}
+
+/**
+ * Phase 4.4.4：BYOK AI 摘要与打标。
+ * 取正文前 aiMaxChars 字，POST {aiBaseUrl}/chat/completions，要求返回 JSON {summary,bullets,tags}。
+ * 20s 超时；任何失败（非 200 / 脏 JSON / 网络错误 / 拒绝授权）一律返回 {ok:false}，绝不抛出、绝不中断导出。
+ * @returns {Promise<{ok:boolean,summary?:string,bullets?:string[],tags?:string[],error?:string}>}
+ */
+async function generateAiSummary(message) {
+  try {
+    const settings = await getSettings();
+    if (!settings.aiEnabled) return { ok: false, error: 'AI 摘要未启用' };
+    if (!settings.aiApiKey) return { ok: false, error: '未配置 API Key' };
+
+    let origin;
+    try { origin = new URL(settings.aiBaseUrl).origin + '/*'; } catch (_) {
+      return { ok: false, error: 'AI Base URL 无效' };
+    }
+    try {
+      if (chrome.permissions && chrome.permissions.request) {
+        const granted = await chrome.permissions.request({ origins: [origin] });
+        if (!granted) return { ok: false, error: '用户拒绝了 AI 域名授权' };
+      }
+    } catch (_) { /* 无 permissions API 时跳过 */ }
+
+    const text = String(message.text || '').slice(0, Number(settings.aiMaxChars) || 8000);
+    const endpoint = String(settings.aiBaseUrl).replace(/\/+$/, '') + '/chat/completions';
+    const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + settings.aiApiKey
+        },
+        body: JSON.stringify({
+          model: settings.aiModel,
+          messages: [
+            { role: 'system', content: '你是中文文章摘要助手。只输出一个 JSON 对象，字段为 summary(字符串)、bullets(字符串数组，最多5条)、tags(字符串数组)。不要输出其它文字。' },
+            { role: 'user', content: text }
+          ],
+          temperature: 0.3
+        }),
+        signal: controller ? controller.signal : undefined
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (!res || !res.ok) return { ok: false, status: res && res.status, error: 'AI 接口返回 ' + (res && res.status) };
+
+    const payload = await res.json();
+    const raw = payload && payload.choices && payload.choices[0] && payload.choices[0].message && payload.choices[0].message.content;
+    if (!raw) return { ok: false, error: 'AI 返回内容为空' };
+    let parsed;
+    try {
+      const cleaned = String(raw).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch (_) {
+      return { ok: false, error: 'AI 返回非 JSON' };
+    }
+    const summary = String(parsed.summary || '').trim();
+    if (!summary) return { ok: false, error: 'AI 摘要为空' };
+    const bullets = Array.isArray(parsed.bullets)
+      ? parsed.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 5)
+      : [];
+    const tags = Array.isArray(parsed.tags)
+      ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 10)
+      : [];
+    return { ok: true, summary, bullets, tags };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
   }
 }
 
@@ -232,14 +400,283 @@ async function captureLongPng(message) {
   }
 }
 
+/**
+ * CDP 静默 PDF（plan 4.2.1 / TC-24）
+ * attach → Page.printToPDF → downloads.download → finally: detach + CLEANUP_PDF_PRINT
+ */
+const PDF_MARGIN_INCH = {
+  compact: { top: 10 / 25.4, bottom: 10 / 25.4, left: 12 / 25.4, right: 12 / 25.4 },
+  standard: { top: 16 / 25.4, bottom: 16 / 25.4, left: 18 / 25.4, right: 18 / 25.4 },
+  large: { top: 18 / 25.4, bottom: 18 / 25.4, left: 20 / 25.4, right: 20 / 25.4 }
+};
+
+async function printSilentPdf(message) {
+  const tabId = Number(message && message.tabId);
+  const filename = String((message && message.filename) || 'wechat-article.pdf');
+  const preset = PDF_MARGIN_INCH[message && message.pdfPreset] ? message.pdfPreset : 'standard';
+  const singlePage = !!(message && message.pdfSinglePage);
+  const contentHeightPx = Number(message && message.contentHeightPx) || 0;
+  const outline = !(message && message.pdfOutline === false);
+
+  if (!Number.isInteger(tabId) || tabId < 0) {
+    return { ok: false, error: '静默 PDF 参数无效：缺少 tabId' };
+  }
+  if (!chrome.debugger || typeof chrome.debugger.attach !== 'function' ||
+      typeof chrome.debugger.sendCommand !== 'function') {
+    return { ok: false, error: '调试权限未授权或当前 Chrome 不支持 CDP', fallback: true };
+  }
+
+  const debuggee = { tabId };
+  const margins = PDF_MARGIN_INCH[preset];
+  // 单页长 PDF：正文像素高 → 英寸（96 DPI）+ 0.8 余量；Chrome 单页上限 200 英寸。
+  let paperHeight = 11.69;
+  let fellBackToPaged = false;
+  if (singlePage && contentHeightPx > 0) {
+    const heightIn = contentHeightPx / 96 + 0.8;
+    if (heightIn > 200) {
+      fellBackToPaged = true;
+      paperHeight = 11.69;
+    } else {
+      paperHeight = Math.max(11.69, heightIn);
+    }
+  }
+
+  let printOptions;
+  if (singlePage && !fellBackToPaged) {
+    printOptions = {
+      paperWidth: 8.27,
+      paperHeight,
+      marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0,
+      printBackground: true,
+      displayHeaderFooter: false,
+      preferCSSPageSize: false,
+      generateDocumentOutline: outline
+    };
+  } else {
+    printOptions = {
+      paperWidth: 8.27,
+      paperHeight: 11.69,
+      marginTop: margins.top, marginBottom: margins.bottom,
+      marginLeft: margins.left, marginRight: margins.right,
+      printBackground: true,
+      displayHeaderFooter: false,
+      preferCSSPageSize: true,
+      generateDocumentOutline: outline
+    };
+  }
+
+  try {
+    await withTimeout(chrome.debugger.attach(debuggee, '1.3'), 30000, '连接调试会话');
+    const response = await withTimeout(
+      chrome.debugger.sendCommand(debuggee, 'Page.printToPDF', printOptions),
+      120000, 'CDP 打印 PDF'
+    );
+    if (!response || !response.data) throw new Error('CDP 未返回 PDF 数据');
+    const downloadId = await withTimeout(chrome.downloads.download({
+      url: 'data:application/pdf;base64,' + response.data,
+      filename,
+      saveAs: false,
+      conflictAction: 'uniquify'
+    }), 60000, '保存 PDF');
+    return { ok: true, downloadId, fellBackToPaged };
+  } catch (error) {
+    return { ok: false, error: String(error && error.message ? error.message : error) };
+  } finally {
+    try { await withTimeout(chrome.debugger.detach(debuggee), 10000, '分离调试会话'); } catch (_) { /* 已分离 */ }
+    try {
+      if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+        await withTimeout(chrome.tabs.sendMessage(tabId, { action: 'CLEANUP_PDF_PRINT' }), 5000, '恢复页面');
+      }
+    } catch (_) { /* 页面导航或关闭时无需再恢复 */ }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 5：批量与合集调度                                             */
+/* ------------------------------------------------------------------ */
+
+// 已注册站点的 URL 匹配（Phase 6 会扩展为 registry 驱动，这里先覆盖微信与四个目标站点）
+const BATCH_SITE_PATTERNS = [
+  /^https?:\/\/mp\.weixin\.qq\.com\//i,
+  /^https?:\/\/zhuanlan\.zhihu\.com\//i,
+  /^https?:\/\/(www\.)?zhihu\.com\//i,
+  /^https?:\/\/juejin\.cn\//i,
+  /^https?:\/\/(www\.)?sspai\.com\//i,
+  /^https?:\/\/blog\.csdn\.net\//i
+];
+
+function isBatchSupportedUrl(url) {
+  const value = String(url || '');
+  return BATCH_SITE_PATTERNS.some((pattern) => pattern.test(value));
+}
+
+/**
+ * 逐标签页采集一篇文章，超时与异常都转换为可记录的错误。
+ * @param {number} tabId
+ */
+async function extractForBatch(tabId) {
+  if (!chrome.tabs || typeof chrome.tabs.sendMessage !== 'function') throw new Error('tabs.sendMessage 不可用');
+  const response = await withTimeout(
+    chrome.tabs.sendMessage(tabId, { action: 'EXTRACT_FOR_BATCH' }),
+    60000, '采集标签页 ' + tabId
+  );
+  if (!response || response.ok !== true) throw new Error((response && response.error) || '采集失败');
+  return response;
+}
+
+/**
+ * BATCH_EXPORT_TABS：串行控速采集当前窗口内所有受支持标签页。
+ * 单篇失败记入 errors[] 并跳过，不中断整批；返回汇总数据交由上层打包 ZIP / 合集 EPUB。
+ */
+async function batchExportTabs(message) {
+  const opts = message || {};
+  const delayMs = Number.isFinite(opts.delayMs) ? Math.max(0, opts.delayMs) : 400;
+
+  let allTabs = [];
+  if (chrome.tabs && typeof chrome.tabs.query === 'function') {
+    allTabs = await withTimeout(chrome.tabs.query({ currentWindow: true }), 15000, '查询标签页') || [];
+  }
+  let targets = Array.from(allTabs || []).filter((tab) => tab && isBatchSupportedUrl(tab.url));
+  if (Array.isArray(opts.tabIds) && opts.tabIds.length) {
+    const wanted = new Set(opts.tabIds);
+    targets = targets.filter((tab) => wanted.has(tab.id));
+  }
+
+  const articles = [];
+  const errors = [];
+  for (let index = 0; index < targets.length; index += 1) {
+    const tab = targets[index];
+    if (index > 0 && delayMs > 0) await sleep(delayMs);
+    try {
+      const result = await extractForBatch(tab.id);
+      articles.push(Object.assign({ tabId: tab.id, url: tab.url }, result.article || result));
+    } catch (error) {
+      errors.push({ tabId: tab.id, url: tab.url, error: String(error && error.message ? error.message : error) });
+    }
+  }
+
+  const lines = ['# 批量归档索引', ''];
+  articles.forEach((article, index) => {
+    lines.push((index + 1) + '. [' + (article.title || '未命名文章') + '](' + (article.url || '#') + ')' +
+      (article.account ? ' — ' + article.account : ''));
+  });
+  if (errors.length) {
+    lines.push('', '> 采集失败 ' + errors.length + ' 篇，已跳过。');
+  }
+
+  return {
+    ok: true,
+    mode: opts.mode || 'zip',
+    articles,
+    errors,
+    indexMarkdown: lines.join('\n') + '\n',
+    summary: { total: targets.length, success: articles.length, failed: errors.length }
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */
 /* ------------------------------------------------------------------ */
 
+const CONTEXT_MENU_ITEMS = [
+  { id: 'ctx-export-md', title: '导出 Markdown', action: 'EXPORT_MARKDOWN' },
+  { id: 'ctx-copy-md', title: '复制 Markdown 到剪贴板', action: 'COPY_MARKDOWN' },
+  { id: 'ctx-export-pdf', title: '导出 PDF', action: 'EXPORT_PDF' },
+  { id: 'ctx-export-html', title: '导出离线 HTML', action: 'EXPORT_HTML' },
+  { id: 'ctx-export-epub', title: '导出 EPUB 电子书', action: 'EXPORT_EPUB' },
+  { id: 'ctx-export-selection', title: '剪藏选中内容为 Markdown', action: 'EXPORT_SELECTION' }
+];
+
+function registerContextMenus() {
+  if (!chrome.contextMenus || typeof chrome.contextMenus.create !== 'function') return;
+  try {
+    chrome.contextMenus.create({
+      id: 'wx-exporter-parent',
+      title: '导出文章',
+      contexts: ['page'],
+      documentUrlPatterns: ['https://mp.weixin.qq.com/s*']
+    });
+    CONTEXT_MENU_ITEMS.forEach((item) => {
+      const contexts = item.id === 'ctx-export-selection' ? ['selection'] : ['page'];
+      chrome.contextMenus.create({
+        id: item.id,
+        parentId: 'wx-exporter-parent',
+        title: item.title,
+        contexts,
+        documentUrlPatterns: ['https://mp.weixin.qq.com/s*']
+      });
+    });
+  } catch (_) { /* 菜单已注册或环境不支持 */ }
+}
+
+function forwardActionToTab(tabId, action, extra) {
+  if (!chrome.tabs || typeof chrome.tabs.sendMessage !== 'function') return Promise.resolve({ ok: false, error: 'tabs 通道不可用' });
+  return chrome.tabs.sendMessage(tabId, Object.assign({ action }, extra || {}))
+    .catch((error) => ({ ok: false, error: String(error && error.message ? error.message : error) }));
+}
+
+if (chrome.contextMenus && chrome.contextMenus.onClicked && typeof chrome.contextMenus.onClicked.addListener === 'function') {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    const item = CONTEXT_MENU_ITEMS.find((entry) => entry.id === info.menuItemId);
+    if (!item || !tab || tab.id == null) return;
+    Promise.resolve(forwardActionToTab(tab.id, item.action, { settings: {} }))
+      .then((resp) => {
+        const ok = resp && resp.ok;
+        forwardActionToTab(tab.id, 'SHOW_TOAST', {
+          message: ok ? '已开始导出：' + item.title : '导出失败，请在弹窗中重试',
+          tone: ok ? 'success' : 'error'
+        }).catch(() => {});
+      })
+      .catch(() => {});
+  });
+}
+
+if (chrome.commands && chrome.commands.onCommand && typeof chrome.commands.onCommand.addListener === 'function') {
+  chrome.commands.onCommand.addListener((command, tab) => {
+    const map = {
+      'export-markdown': 'EXPORT_MARKDOWN',
+      'copy-markdown': 'COPY_MARKDOWN',
+      'export-pdf': 'EXPORT_PDF'
+    };
+    const action = map[command];
+    if (!action) return;
+    (tab && tab.id != null
+      ? Promise.resolve(tab)
+      : (chrome.tabs && chrome.tabs.query ? chrome.tabs.query({ active: true, currentWindow: true }) : Promise.resolve([]))
+    ).then((result) => {
+      const target = Array.isArray(result) ? result[0] : result;
+      if (!target || target.id == null) return;
+      return forwardActionToTab(target.id, action, { settings: {} }).then((resp) => {
+        const ok = resp && resp.ok;
+        return forwardActionToTab(target.id, 'SHOW_TOAST', {
+          message: ok ? '快捷键已触发：' + action : '导出失败，请在弹窗中重试',
+          tone: ok ? 'success' : 'error'
+        });
+      });
+    }).catch(() => {});
+  });
+}
+
 chrome.runtime.onInstalled.addListener(() => {
+  registerContextMenus();
   getSettings()
     .then((settings) => chrome.storage.local.set({ wxExporterSettings: settings }))
     .catch(() => { /* 初始化失败不影响使用，popup 侧仍会兜底 */ });
+
+  // Phase 2 默认设置：静默 PDF / 单页长 PDF / 三档预设 / 目录书签
+  try {
+    chrome.storage.local.get('wxExporterSettings', (result) => {
+      const current = (result && result.wxExporterSettings) || {};
+      const patch = {};
+      if (current.pdfSilentMode === undefined) patch.pdfSilentMode = true;
+      if (current.pdfPreset === undefined) patch.pdfPreset = 'standard';
+      if (current.pdfSinglePage === undefined) patch.pdfSinglePage = false;
+      if (current.pdfOutline === undefined) patch.pdfOutline = true;
+      if (Object.keys(patch).length) {
+        chrome.storage.local.set({ wxExporterSettings: Object.assign({}, current, patch) });
+      }
+    });
+  } catch (_) { /* 存储不可用时忽略 */ }
 });
 
 /* ------------------------------------------------------------------ */
@@ -279,6 +716,34 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (action === 'CAPTURE_LONG_PNG') {
     captureLongPng(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
+    return true;
+  }
+
+  if (action === 'PRINT_SILENT_PDF') {
+    printSilentPdf(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
+    return true;
+  }
+
+  if (action === 'OBSIDIAN_SEND') {
+    obsidianSend(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
+    return true;
+  }
+
+  if (action === 'GENERATE_AI_SUMMARY') {
+    generateAiSummary(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
+    return true;
+  }
+
+  if (action === 'BATCH_EXPORT_TABS') {
+    batchExportTabs(message)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
     return true;

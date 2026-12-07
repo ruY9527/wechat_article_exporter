@@ -18,7 +18,7 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 
 /** 完整源码包里要排除的目录 / 文件 */
-const SOURCE_EXCLUDE_DIRS = new Set(['node_modules', 'dist', 'output', '.git', '.vscode', '.idea']);
+const SOURCE_EXCLUDE_DIRS = new Set(['node_modules', 'dist', 'output', '.git', '.vscode', '.idea', '.tmp-chrome-profile', '__pycache__']);
 const SOURCE_EXCLUDE_FILES = new Set(['package-lock.json']);
 
 /**

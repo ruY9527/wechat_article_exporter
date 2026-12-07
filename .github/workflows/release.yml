@@ -1,0 +1,159 @@
+name: Release
+
+# 打一个 v* 标签（例如 v1.3.0）自动构建并发布扩展包 + 源码包。
+# 也可以在 Actions 页面手动触发并选择要构建的平台组。
+# 本文件已修复三类 GitHub Actions 表达式上下文错误：
+#   1) job 级 if 不再引用 matrix（matrix 仅在 steps.* / strategy 可用）
+#   2) runner.temp 不再出现在顶层 env / job 级 env（仅在 steps.* 可用）
+#   3) workflow_dispatch 的平台过滤下沉到 step 级，避免 inputs.platform 为空时逻辑恒假
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的标签（需已存在，例如 v1.3.0；留空则用触发时的标签）"
+        required: false
+        default: ""
+        type: string
+      platform:
+        description: "要构建的平台组（all 表示全部）"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - windows
+          - linux
+          - macos
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # 顶层 env 只放与上下文无关的静态值；runner.temp / matrix 严禁出现在这里
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.platform_group }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform_group: windows
+            os: windows-latest
+          - platform_group: linux
+            os: ubuntu-latest
+          - platform_group: macos
+            os: macos-latest
+    # 修复 1：job 级 if 只用 github / inputs，绝不引用 matrix / runner。
+    # 这里仅跳过“手动触发且输入为空”的异常情形；平台过滤交给下面的 step 级判断。
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.platform != ''
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # 修复 1（续）：matrix 在这里（step 级 run）使用是合法的。
+      # 计算本 job 是否属于本次选择的平台，后续需要 matrix / runner 的步骤按此跳过。
+      - name: 判定平台是否入选
+        id: selected
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] \
+             || [ "${{ inputs.platform }}" = "all" ] \
+             || [ "${{ inputs.platform }}" = "${{ matrix.platform_group }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "platform=${{ matrix.platform_group }}" >> "$GITHUB_OUTPUT"
+
+      # 修复 2、3：runner.temp 从顶层/job 级 env 下沉到 step 级 env（合法位置）。
+      - name: 准备临时缓存目录
+        if: steps.selected.outputs.run == 'true'
+        shell: bash
+        env:
+          TEMP_DIR: ${{ runner.temp }}
+          CACHE_DIR: ${{ runner.temp }}/node-compile-cache
+        run: |
+          mkdir -p "$CACHE_DIR"
+          echo "NODE_COMPILE_CACHE=$CACHE_DIR" >> "$GITHUB_ENV"
+          echo "TMPDIR=$TEMP_DIR" >> "$GITHUB_ENV"
+
+      - name: 安装依赖
+        if: steps.selected.outputs.run == 'true'
+        run: npm ci
+
+      - name: 运行测试
+        if: steps.selected.outputs.run == 'true'
+        run: npm test
+
+      - name: 排版闸门
+        if: steps.selected.outputs.run == 'true'
+        run: npm run test:layout
+
+      - name: 打包
+        if: steps.selected.outputs.run == 'true'
+        run: npm run pack
+
+      - name: 上传构建产物
+        if: steps.selected.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wx-exporter-${{ matrix.platform_group }}-${{ github.ref_name }}
+          path: |
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: 发布 Release
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载全部构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 发布
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: 微信文章导出器 ${{ inputs.tag || github.ref_name }}
+          fail_on_unmatched_files: false
+          files: |
+            artifacts/**/*.zip
+          body: |
+            ## 微信文章导出器 ${{ inputs.tag || github.ref_name }}
+
+            Chrome Manifest V3 扩展：公众号 / 知乎 / 掘金 / 少数派 / CSDN 文章一键导出。
+            Markdown / PDF / HTML / EPUB / PNG，含静默 PDF、批量合集、Obsidian 与 BYOK AI。
+
+            从 `artifacts/` 下载对应平台的扩展包与源码包，解压后在 chrome://extensions 加载 `src/` 目录。

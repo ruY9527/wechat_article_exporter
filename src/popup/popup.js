@@ -16,7 +16,25 @@ const DEFAULT_SETTINGS = Object.freeze({
   frontMatter: true,
   convertWebp: false,
   keepMediaPlaceholders: true,
-  includeComments: false
+  includeComments: false,
+  pdfSilentMode: true,
+  pdfPreset: 'standard',
+  pdfSinglePage: false,
+  pdfOutline: true,
+  filenameTemplate: '{{title}}',
+  customTags: '',
+  extraFrontMatter: '',
+  obsidianEnabled: false,
+  obsidianVault: '',
+  obsidianFolder: 'Clippings/',
+  obsidianMode: 'uri',
+  obsidianRestUrl: 'http://127.0.0.1:27123',
+  obsidianRestToken: '',
+  aiEnabled: false,
+  aiBaseUrl: 'https://api.deepseek.com/v1',
+  aiApiKey: '',
+  aiModel: 'deepseek-chat',
+  aiMaxChars: 8000
 });
 
 /** 文章页 URL 判定：https://mp.weixin.qq.com/s... */
@@ -38,6 +56,9 @@ const ui = {};
 
 let activeTabId = null;
 let busy = false;
+// 保存从 storage 载入的完整设置（含 options 页写入的 filenameTemplate / AI / Obsidian 等），
+// popup UI 只覆盖自己可见的 5 项，其余原样透传给 content.js。
+let loadedSettings = Object.assign({}, DEFAULT_SETTINGS);
 
 /* ------------------------------------------------------------------ */
 /* 初始化                                                              */
@@ -64,6 +85,7 @@ function cacheDom() {
   ui.btnHtml = document.getElementById('btn-html');
   ui.btnEpub = document.getElementById('btn-epub');
   ui.btnLongPng = document.getElementById('btn-long-png');
+  ui.btnSettings = document.getElementById('btn-settings');
   ui.progress = document.getElementById('progress');
   ui.progressFill = document.getElementById('progress-fill');
   ui.progressText = document.getElementById('progress-text');
@@ -82,6 +104,17 @@ function bindEvents() {
   ui.btnHtml.addEventListener('click', onExportHtml);
   ui.btnEpub.addEventListener('click', onExportEpub);
   ui.btnLongPng.addEventListener('click', onExportLongPng);
+  if (ui.btnSettings) ui.btnSettings.addEventListener('click', onOpenSettings);
+}
+
+function onOpenSettings() {
+  try {
+    if (chrome.runtime && chrome.runtime.openOptionsPage) {
+      chrome.runtime.openOptionsPage();
+    } else {
+      chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html') });
+    }
+  } catch (_) { /* 忽略 */ }
 }
 
 async function initialize() {
@@ -142,6 +175,7 @@ async function loadSettings() {
   } catch (_) {
     /* 读取失败时用默认值 */
   }
+  loadedSettings = settings;
   ui.optBundle.checked = settings.bundleImages !== false;
   ui.optFrontMatter.checked = settings.frontMatter !== false;
   ui.optWebp.checked = settings.convertWebp === true;
@@ -150,13 +184,15 @@ async function loadSettings() {
 }
 
 async function persistSettings() {
-  const settings = {
+  // 只覆盖 popup 可见的 5 项，保留 options 页写入的其余设置
+  const settings = Object.assign({}, loadedSettings, {
     bundleImages: ui.optBundle.checked,
     frontMatter: ui.optFrontMatter.checked,
     convertWebp: ui.optWebp.checked,
     keepMediaPlaceholders: ui.optMedia.checked,
     includeComments: ui.optComments.checked
-  };
+  });
+  loadedSettings = settings;
   try {
     await chrome.storage.local.set({ wxExporterSettings: settings });
   } catch (error) {
@@ -165,13 +201,13 @@ async function persistSettings() {
 }
 
 function readSettings() {
-  return {
+  return Object.assign({}, loadedSettings, {
     bundleImages: ui.optBundle.checked,
     frontMatter: ui.optFrontMatter.checked,
     convertWebp: ui.optWebp.checked,
     keepMediaPlaceholders: ui.optMedia.checked,
     includeComments: ui.optComments.checked
-  };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,11 +262,75 @@ async function onExportMarkdown() {
 async function onExportPdf() {
   if (busy) return;
 
+  const settings = readSettings();
+  if (settings.pdfSilentMode === false) {
+    return onLegacyPrintPdf();
+  }
+
+  let granted = false;
+  try {
+    granted = await ensureDebuggerPermission();
+  } catch (_) {
+    granted = false;
+  }
+  // 用户拒绝授权：无缝回退到 window.print()，绝不报错阻塞。
+  if (!granted) {
+    return onLegacyPrintPdf();
+  }
+
+  setBusy(true);
+  clearHint();
+  let attempted = false;
+  try {
+    showProgress(0, '正在准备静默 PDF…');
+    const prepared = await sendToTab({
+      action: 'PREPARE_PDF_PRINT',
+      settings
+    }, 180000);
+    if (!prepared.ok) throw new Error(prepared.error);
+    const prepData = prepared.data || {};
+    if (prepData.ok === false) throw new Error(prepData.error);
+    attempted = true;
+
+    showProgress(80, '正在生成 PDF…');
+    const printed = await sendToBackground({
+      action: 'PRINT_SILENT_PDF',
+      tabId: activeTabId,
+      filename: prepData.filename || 'wechat-article.pdf',
+      pdfPreset: settings.pdfPreset,
+      pdfSinglePage: settings.pdfSinglePage,
+      pdfOutline: settings.pdfOutline,
+      contentHeightPx: prepData.contentHeightPx
+    }, 180000);
+    if (!printed.ok) throw new Error(printed.error);
+    const printData = printed.data || {};
+    if (printData.ok === false) throw new Error(printData.error);
+
+    showProgress(100, 'PDF 已静默保存');
+    const failed = Number(prepData.failed || 0);
+    let note = 'PDF 已直接保存到下载目录。';
+    if (printData.fellBackToPaged) note += ' 正文超过单页上限，已自动切回标准分页。';
+    if (failed > 0) note += ' ' + failed + ' 张图片未加载成功（已跳过）。';
+    showHint(failed ? 'warn' : 'success', note);
+  } catch (error) {
+    showProgress(0, '静默 PDF 失败');
+    showHint('error', friendlyError(errorText(error)));
+  } finally {
+    if (attempted) {
+      try { await sendToTab({ action: 'CLEANUP_PDF_PRINT' }, 5000); } catch (_) { /* noop */ }
+    }
+    setBusy(false);
+  }
+}
+
+/** 回退路径：走原有 window.print() 打印预览（用户取消授权或关闭静默模式）。 */
+async function onLegacyPrintPdf() {
+  if (busy) return;
   setBusy(true);
   clearHint();
   showProgress(0, '正在加载全部图片…');
 
-  const result = await sendToTab({ action: 'EXPORT_PDF' }, 180000);
+  const result = await sendToTab({ action: 'EXPORT_PDF', settings: readSettings() }, 180000);
 
   setBusy(false);
 

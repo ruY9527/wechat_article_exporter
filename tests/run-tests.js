@@ -93,6 +93,18 @@ function createPage(html, options) {
     path.join(SRC, 'libs', 'jszip.min.js'),
     path.join(SRC, 'converters', 'html.js'),
     path.join(SRC, 'converters', 'epub.js'),
+    path.join(SRC, 'core', 'utils.js'),
+    path.join(SRC, 'core', 'images.js'),
+    path.join(SRC, 'adapters', 'wechat.js'),
+    path.join(SRC, 'core', 'extractor.js'),
+    path.join(SRC, 'core', 'history.js'),
+    path.join(SRC, 'adapters', 'zhihu.js'),
+    path.join(SRC, 'adapters', 'juejin.js'),
+    path.join(SRC, 'adapters', 'sspai.js'),
+    path.join(SRC, 'adapters', 'csdn.js'),
+    path.join(SRC, 'adapters', 'registry.js'),
+    path.join(SRC, 'converters', 'markdown.js'),
+    path.join(SRC, 'converters', 'pdf.js'),
     path.join(SRC, 'content.js')
   ];
   files.forEach((file) => window.eval(fs.readFileSync(file, 'utf8')));
@@ -954,6 +966,31 @@ async function suitePrint() {
       /未找到文章正文容器/
     );
   });
+
+  await test('TC-23：三档排版预设字号 / 行高 / 页边距 / 段间距 / 代码字号', () => {
+    const presets = [
+      { key: 'compact', body: '9.5pt', line: '1.48', margin: '10mm 12mm', gap: '0.38em', code: '8pt' },
+      { key: 'standard', body: '11pt', line: '1.6', margin: '16mm 18mm', gap: '0.55em', code: '9pt' },
+      { key: 'large', body: '13pt', line: '1.75', margin: '18mm 20mm', gap: '0.7em', code: '10.5pt' }
+    ];
+    presets.forEach((p) => {
+      const sheet = api.buildPrintStyleSheet({ pdfPreset: p.key });
+      assert.ok(sheet.includes('font-size: ' + p.body + ' !important'), p.key + ' 正文字号错误');
+      assert.ok(sheet.includes('line-height: ' + p.line + ' !important'), p.key + ' 行高错误');
+      assert.ok(sheet.includes('@page { size: A4; margin: ' + p.margin + '; }'), p.key + ' 页边距错误');
+      assert.ok(sheet.includes('margin: 0 0 ' + p.gap + ' 0 !important'), p.key + ' 段间距错误');
+      assert.ok(sheet.includes('font-size: ' + p.code + ' !important'), p.key + ' 代码字号错误');
+    });
+  });
+
+  await test('TC-23：单页长 PDF 解除图片高度上限', () => {
+    const paged = api.buildPrintStyleSheet({ pdfPreset: 'standard', pdfSinglePage: false });
+    const single = api.buildPrintStyleSheet({ pdfPreset: 'standard', pdfSinglePage: true });
+    assert.ok(paged.includes('max-height: 165mm'), '分页模式应保留图片高度上限');
+    assert.ok(single.includes('#js_content img,\n#js_content svg,\n#js_content canvas,\n#wx-exporter-picture-root img { max-height: none !important; }'),
+      '单页模式未解除图片高度上限');
+    assert.ok(single.includes('break-inside: auto !important'), '单页模式应允许正文跨页断开');
+  });
 }
 
 /* ================================================================== */
@@ -1172,16 +1209,26 @@ async function suiteStructure() {
   await test('manifest.json 可解析且关键字段正确', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.strictEqual(manifest.manifest_version, 3);
-    assert.deepStrictEqual(manifest.permissions.sort(), ['activeTab', 'clipboardWrite', 'downloads', 'storage']);
+    assert.strictEqual(manifest.version, '1.3.0', '版本须升级到 1.3.0');
+    assert.strictEqual(manifest.default_locale, 'zh_CN', '须声明默认语言');
+    assert.strictEqual(manifest.name, '__MSG_extName__', '名称须走 i18n');
+    assert.deepStrictEqual(manifest.permissions.sort(), ['activeTab', 'clipboardWrite', 'contextMenus', 'downloads', 'storage', 'tabs']);
     assert.ok(manifest.host_permissions.includes('https://mp.weixin.qq.com/*'));
     assert.ok(manifest.host_permissions.includes('https://mmbiz.qpic.cn/*'));
+    ['https://zhuanlan.zhihu.com/*', 'https://www.zhihu.com/*', 'https://juejin.cn/*', 'https://sspai.com/*', 'https://blog.csdn.net/*'].forEach((h) => {
+      assert.ok(manifest.host_permissions.includes(h), '缺少多站点 host 权限: ' + h);
+    });
+    assert.ok(Array.isArray(manifest.optional_host_permissions) && manifest.optional_host_permissions.length > 0, '须有可选 host 权限');
     assert.strictEqual(manifest.action.default_popup, 'popup/popup.html');
     assert.strictEqual(manifest.background.service_worker, 'background.js');
     assert.deepStrictEqual(manifest.optional_permissions, ['debugger']);
     assert.ok(!manifest.permissions.includes('debugger'), 'debugger 必须仅为可选权限');
     assert.deepStrictEqual(manifest.content_scripts[0].js, [
       'libs/turndown.js', 'libs/turndown-plugin-gfm.js', 'libs/jszip.min.js',
-      'converters/html.js', 'converters/epub.js', 'content.js'
+      'converters/html.js', 'converters/epub.js',
+      'core/utils.js', 'core/images.js', 'adapters/wechat.js', 'core/extractor.js',
+      'core/history.js', 'adapters/zhihu.js', 'adapters/juejin.js', 'adapters/sspai.js',
+      'adapters/csdn.js', 'adapters/registry.js', 'converters/markdown.js', 'converters/pdf.js', 'content.js'
     ]);
   });
 
@@ -1200,14 +1247,17 @@ async function suiteStructure() {
     });
   });
 
-  await test('content_scripts matches 覆盖 mp.weixin.qq.com/s*', () => {
+  await test('content_scripts matches 覆盖五大站点文章页', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.deepStrictEqual(manifest.content_scripts[0].matches, ['https://mp.weixin.qq.com/s*']);
+    const matches = manifest.content_scripts[0].matches;
+    ['https://mp.weixin.qq.com/s*', 'https://zhuanlan.zhihu.com/p/*', 'https://juejin.cn/post/*', 'https://sspai.com/post/*', 'https://blog.csdn.net/*/article/details/*'].forEach((m) => {
+      assert.ok(matches.includes(m), '缺少 matches: ' + m);
+    });
     assert.strictEqual(manifest.content_scripts[0].run_at, 'document_idle');
   });
 
-  await test('打印样式在 content.js 与 print.css 中保持一致的关键声明', () => {
-    const contentSrc = fs.readFileSync(path.join(SRC, 'content.js'), 'utf8');
+  await test('打印样式在 converters/pdf.js 与 print.css 中保持一致的关键声明', () => {
+    const contentSrc = fs.readFileSync(path.join(SRC, 'converters', 'pdf.js'), 'utf8');
     const printCss = fs.readFileSync(path.join(SRC, 'styles', 'print.css'), 'utf8');
     [
       '@page { size: A4; margin: 16mm 18mm; }',
@@ -1238,6 +1288,345 @@ async function suiteStructure() {
     assert.ok(/chrome\.runtime\.onMessage\.addListener/.test(bg), '缺少 onMessage 顶层监听');
     assert.ok(/referrerPolicy:\s*'no-referrer'/.test(bg), '未设置 no-referrer');
     assert.ok(/chrome\.runtime\.onInstalled\.addListener/.test(bg), '缺少 onInstalled');
+  });
+
+  await test('TC-22：manifest / run-tests / print-sim / convert 加载顺序完全一致', () => {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const expected = manifest.content_scripts[0].js;
+    const sources = {
+      'run-tests.js': fs.readFileSync(path.join(__dirname, 'run-tests.js'), 'utf8'),
+      'print-sim.js': fs.readFileSync(path.join(__dirname, 'print-sim.js'), 'utf8'),
+      'convert.js': fs.readFileSync(path.join(__dirname, 'convert.js'), 'utf8')
+    };
+    const loadPos = (src, tail) => {
+      const re = new RegExp(tail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "[')]");
+      const m = re.exec(src);
+      return m ? m.index : -1;
+    };
+    Object.entries(sources).forEach(([name, src]) => {
+      let prev = -1;
+      expected.forEach((rel) => {
+        const tail = rel.replace(/^.*\//, '');
+        const idx = loadPos(src, tail);
+        assert.ok(idx >= 0, name + ' 未加载 ' + rel);
+        assert.ok(idx > prev, name + ' 加载顺序错误：' + tail + ' 位置应晚于前一文件');
+        prev = idx;
+      });
+    });
+  });
+
+  await test('TC-22：window.__WX_EXPORTER_INTERNALS__ 全部钩子向后兼容', () => {
+    const dom = createPage(readFixture('tech-article'));
+    const api = dom.window.__WX_EXPORTER_INTERNALS__;
+    const required = [
+      'sanitizeFilename', 'extractMetadata', 'extractContent', 'preserveInlineSemanticStyles',
+      'convertMediaCardsToPlaceholders', 'isPictureMessagePage', 'extractPictureMessageContent',
+      'materializePictureExportRoot', 'extractComments', 'formatCommentsMarkdown', 'buildCommentsHtml',
+      'markStructuralHints', 'collectImages', 'applyImageSrc', 'resolveImageUrl',
+      'guessExtensionFromUrl', 'guessExtensionFromMime', 'createTurndownService',
+      'convertHtmlToMarkdown', 'postProcessMarkdown', 'buildFrontMatter', 'buildFencedCode',
+      'extractWechatCodeBlock', 'normalizeCodeText', 'dedentCode', 'decodeHtmlEntities', 'toIsoDate',
+      'buildPrintStyleSheet', 'injectPrintStyle', 'removePrintStyle', 'preloadImagesForPrint',
+      'exportMarkdown', 'generateMarkdownText', 'exportHtml', 'exportEpub', 'prepareExportAssets',
+      'downloadImages', 'maybeConvertWebp', 'exportPdf', 'prepareLongScreenshot',
+      'cleanupLongScreenshot', 'runPool', 'base64ToUint8', 'preparePdfPrint', 'cleanupPdfPrint'
+    ];
+    required.forEach((key) => assert.ok(typeof api[key] !== 'undefined', 'INTERNALS 缺少钩子: ' + key));
+    ['IMAGE_DIR', 'PRINT_STYLE_ID', 'SCREENSHOT_STYLE_ID', 'NOISE_SELECTORS'].forEach((key) => {
+      assert.ok(api[key] !== undefined, 'INTERNALS 缺少常量: ' + key);
+    });
+  });
+
+  await test('TC-25：局部选区剪藏保留语义与代码块，空选区抛友好错误', () => {
+    const dom = createPage(readFixture('tech-article'));
+    const { window } = dom;
+    const api = window.__WX_EXPORTER_INTERNALS__;
+    const doc = window.document;
+    const sections = doc.querySelectorAll('#js_content section');
+    assert.ok(sections.length >= 4, 'fixture 结构异常');
+    const codeSection = sections[2]; // 含 Python 代码块的 section
+
+    // 模拟用户选中代码块所在 section
+    const range = doc.createRange();
+    range.selectNodeContents(codeSection);
+    const fakeSelection = {
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: (i) => (i === 0 ? range : null)
+    };
+    window.getSelection = () => fakeSelection;
+
+    const cleaned = api.extractSelectionContent(doc, {
+      title: '选区测试', url: 'https://mp.weixin.qq.com/s/SEL', includeSource: true
+    });
+    const md = api.convertHtmlToMarkdown(cleaned, {});
+    assert.ok(/drop_duplicates/.test(md), '选区应保留代码块内容');
+    assert.ok(/```/.test(md), '选区应保留围栏代码块');
+    assert.ok(cleaned.querySelector('[data-wx-selection-source]'), '应插入来源注释');
+    assert.ok(!/数据清洗是数据工程里最不起眼/.test(md), '不应包含未选中的其它 section');
+
+    // 空选区
+    window.getSelection = () => ({ isCollapsed: true, rangeCount: 0, getRangeAt: () => null });
+    assert.throws(
+      () => api.extractSelectionContent(doc, {}),
+      /请先.*选中/,
+      '空选区应抛出友好错误'
+    );
+  });
+
+  await test('TC-26：URL 归一化去重、formats 合并与 300 条上限淘汰', async () => {
+    const dom = createPage(readFixture('tech-article'));
+    const { window } = dom;
+    const shared = window.__WX_SHARED__;
+    const urlA = 'https://mp.weixin.qq.com/s/ABC123?chksm=aaa&scene=1#rd';
+    const urlB = 'https://mp.weixin.qq.com/s/ABC123?scene=9&from=timeline#share';
+    assert.strictEqual(
+      shared.normalizeUrlKey(urlA),
+      shared.normalizeUrlKey(urlB),
+      '不同追踪参数应归一化为同一 key'
+    );
+
+    const r1 = await shared.recordHistory({ url: urlA, title: '同一篇', formats: ['md'] });
+    assert.strictEqual(r1.ok, true);
+    const r2 = await shared.recordHistory({ url: urlB, title: '同一篇', formats: ['pdf', 'md'] });
+    assert.strictEqual(r2.ok, true);
+    assert.strictEqual(r2.total, 1, '同一文章应去重为一条');
+    assert.strictEqual(
+      Array.from(r2.record.formats).slice().sort().join(','),
+      'md,pdf',
+      'formats 应合并去重'
+    );
+    const found = await shared.checkHistory(shared.normalizeUrlKey(urlA));
+    assert.ok(found && found.title === '同一篇', 'checkHistory 应命中');
+
+    // 超过 300 条淘汰
+    const bulk = [];
+    for (let i = 0; i < 305; i += 1) {
+      bulk.push({ urlKey: 'https://mp.weixin.qq.com/s/BULK' + i, title: '批量' + i, formats: ['md'] });
+    }
+    await window.chrome.storage.local.set({ [shared.HISTORY_KEY]: bulk });
+    await shared.recordHistory({ url: 'https://mp.weixin.qq.com/s/NEWONE', title: '新条目', formats: ['html'] });
+    const all = await shared.readHistory();
+    assert.strictEqual(all.length, 300, '历史应裁剪到 300 条');
+    assert.strictEqual(all[0].title, '新条目', '最新条目应在最前');
+  });
+
+  await test('TC-28：自定义文件名模板渲染与非法字符清洗', () => {
+    const dom = createPage(readFixture('tech-article'));
+    const api = dom.window.__WX_EXPORTER_INTERNALS__;
+    assert.strictEqual(typeof api.renderFilenameTemplate, 'function', '缺少 renderFilenameTemplate 钩子');
+    const rendered = api.renderFilenameTemplate('{{date}}-{{account}}-{{title}}', {
+      title: '如何做好数据清洗：一份实战',
+      account: '数据/工程',
+      publishDate: '2026-01-02T10:00:00Z'
+    });
+    assert.ok(rendered.startsWith('2026-01-02-'), '日期占位符未渲染: ' + rendered);
+    assert.ok(rendered.includes('数据_工程'), 'account 非法字符（/）未清洗: ' + rendered);
+    assert.ok(rendered.includes('如何做好数据清洗_一份实战'), 'title 非法字符（:）未清洗: ' + rendered);
+    assert.ok(!/[\\/:*?"<>|]/.test(rendered), '渲染结果仍含非法文件名字符: ' + rendered);
+    // 未知占位符保留
+    assert.ok(/\{\{unknown\}\}/.test(api.renderFilenameTemplate('{{unknown}}', {})), '未知占位符应保留');
+  });
+
+  await test('TC-28：Front Matter 输出自定义 tags / ai_summary / 额外 YAML 行', () => {
+    const dom = createPage(readFixture('tech-article'));
+    const api = dom.window.__WX_EXPORTER_INTERNALS__;
+    const fm = api.buildFrontMatter({
+      title: 'T', sourceUrl: 'https://example.com/s/1',
+      customTags: '技术, 阅读',
+      aiTags: ['归档', '技术'],
+      aiSummary: '一段摘要',
+      extraFrontMatter: 'category: 工程\nstatus: 已读'
+    });
+    assert.ok(/^---\n/.test(fm), '缺少 Front Matter 起始');
+    assert.ok(/tags: \[/.test(fm), '缺少 tags 数组');
+    assert.ok(fm.includes('"技术"') && fm.includes('"阅读"') && fm.includes('"归档"'), 'tags 未合并去重');
+    assert.strictEqual((fm.match(/"技术"/g) || []).length, 1, 'tags 未去重');
+    assert.ok(/ai_summary: "一段摘要"/.test(fm), '缺少 ai_summary');
+    assert.ok(/category: 工程/.test(fm), '缺少额外 YAML 行 category');
+    assert.ok(/status: 已读/.test(fm), '缺少额外 YAML 行 status');
+    // AI 摘要正文注入
+    const injected = api.injectAiSummary('正文内容', { summary: '总结', bullets: ['要点一', '要点二'] });
+    assert.ok(injected.includes('> **AI 摘要**：总结'), '未注入 AI 摘要块');
+    assert.ok(injected.includes('> - 要点一'), '未注入 bullet');
+    assert.ok(injected.indexOf('AI 摘要') < injected.indexOf('正文内容'), '摘要应在正文之前');
+  });
+
+  await test('TC-29：Obsidian URI 编码拼接与超长正文剪贴板保护', () => {
+    const dom = createPage(readFixture('tech-article'));
+    const api = dom.window.__WX_EXPORTER_INTERNALS__;
+    assert.strictEqual(typeof api.buildObsidianUri, 'function', '缺少 buildObsidianUri 钩子');
+    const built = api.buildObsidianUri({
+      vault: 'My Vault',
+      folder: 'Clippings/读书',
+      filename: '我的文章.md',
+      content: '# 标题\n正文 & 更多'
+    });
+    assert.ok(built.uri.startsWith('obsidian://new?'), 'URI 前缀错误');
+    assert.ok(built.uri.includes('vault=My%20Vault'), 'vault 未编码: ' + built.uri);
+    assert.ok(built.uri.includes('file=' + encodeURIComponent('Clippings/读书/我的文章.md')), 'file 路径未编码: ' + built.uri);
+    assert.ok(built.uri.includes('content=' + encodeURIComponent('# 标题\n正文 & 更多')), 'content 未编码');
+    assert.strictEqual(built.clipboard, false, '短正文不应走剪贴板');
+
+    const long = api.buildObsidianUri({ vault: 'V', folder: '', filename: 'X', content: 'x'.repeat(17000) });
+    assert.strictEqual(long.clipboard, true, '超长正文应走剪贴板');
+    assert.ok(long.uri.includes('clipboard=true'), '超长正文 URI 应带 clipboard=true');
+    assert.ok(!long.uri.includes('content='), '超长正文不应把 content 塞进 URL');
+  });
+
+  await test('TC-33：公众号合集页解析（标题 + URL + 归一化去重）', () => {
+    const dom = createPage(readFixture('wechat-album'));
+    const api = dom.window.__WX_EXPORTER_INTERNALS__;
+    assert.strictEqual(typeof api.extractAlbumArticles, 'function', '缺少 extractAlbumArticles 钩子');
+    const parsed = api.extractAlbumArticles(dom.window.document);
+    assert.strictEqual(parsed.isAlbumPage, true, '未识别为合集页');
+    assert.strictEqual(parsed.articles.length, 3, '文章数应为 3（含 #js_tags 合集链接，重复项已去重）: ' + JSON.stringify(parsed.articles));
+    const urls = parsed.articles.map((a) => a.url);
+    assert.ok(urls.some((u) => u.includes('ABC111')), '缺少第一篇文章');
+    assert.ok(urls.some((u) => u.includes('ABC222')), '缺少第二篇文章');
+    assert.ok(urls.some((u) => u.includes('appmsgalbum')), '缺少 #js_tags 合集链接');
+    assert.ok(parsed.articles.some((a) => a.title.includes('数据清洗入门')), '标题未提取');
+  });
+
+  await test('TC-31：buildCollectionEpubZip 多章节结构与图片隔离', async () => {
+    const dom = createPage(readFixture('tech-article'));
+    const converter = dom.window.__WX_EPUB_CONVERTER__;
+    assert.strictEqual(typeof converter.buildCollectionEpubZip, 'function', '缺少 buildCollectionEpubZip');
+    const ch1 = dom.window.document.createElement('div');
+    ch1.innerHTML = '<h2 id="c1h">第一章小节</h2><p>第一章正文</p><img src="images/img_1.png" alt="图" />';
+    const ch2 = dom.window.document.createElement('div');
+    ch2.innerHTML = '<h2>第二章小节</h2><p>第二章正文</p><img src="images/img_1.png" alt="图" />';
+    // 两个章节用同名图片，验证隔离路径不冲突
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ1kAAAAASUVORK5CYII=';
+    const buffer = await converter.buildCollectionEpubZip({
+      JSZip: dom.window.JSZip,
+      title: '测试合集',
+      chapters: [
+        { title: '第一篇', meta: { title: '第一篇', account: 'A' }, contentElement: ch1,
+          imageResults: [{ ok: true, base64, localPath: 'images/img_1.png', mime: 'image/png' }] },
+        { title: '第二篇', meta: { title: '第二篇' }, contentElement: ch2,
+          imageResults: [{ ok: true, base64, localPath: 'images/img_1.png', mime: 'image/png' }] }
+      ],
+      outputType: 'arraybuffer'
+    });
+    assert.strictEqual(Buffer.from(buffer).readUInt16LE(8), 0, 'mimetype 未使用 STORE');
+    const zip = await dom.window.JSZip.loadAsync(buffer);
+    const names = Object.keys(zip.files);
+    assert.ok(names.includes('OEBPS/chapter1.xhtml') && names.includes('OEBPS/chapter2.xhtml'), '缺少多章节 XHTML');
+    assert.ok(names.includes('OEBPS/nav.xhtml') && names.includes('OEBPS/toc.ncx'), '缺少总目录');
+    assert.ok(names.some((n) => /^OEBPS\/images\/ch01_img_001\.png$/.test(n)), '缺少第一章隔离图片');
+    assert.ok(names.some((n) => /^OEBPS\/images\/ch02_img_001\.png$/.test(n)), '缺少第二章隔离图片（重名冲突）');
+    const opf = await zip.file('OEBPS/content.opf').async('string');
+    assert.ok(opf.includes('idref="chapter1"') && opf.includes('idref="chapter2"'), 'spine 未含全部章节');
+    for (const name of ['OEBPS/content.opf', 'OEBPS/nav.xhtml', 'OEBPS/toc.ncx', 'OEBPS/chapter1.xhtml', 'OEBPS/chapter2.xhtml']) {
+      const xml = await zip.file(name).async('string');
+      const parsed = new dom.window.DOMParser().parseFromString(xml, 'application/xml');
+      assert.strictEqual(parsed.querySelectorAll('parsererror').length, 0, name + ' XML 不良构');
+    }
+    const nav = await zip.file('OEBPS/nav.xhtml').async('string');
+    assert.ok(nav.includes('第一篇') && nav.includes('第二章小节'), '总目录未收录章节与小节标题');
+    const chapter1 = await zip.file('OEBPS/chapter1.xhtml').async('string');
+    assert.ok(chapter1.includes('images/ch01_img_001.png'), '正文图片 src 未重写到隔离路径');
+  });
+
+  await test('TC-34：四站点适配器解析（元数据 / 正文 / 噪声 / 公式 / 代码块）', () => {
+    const baseDom = createPage(readFixture('tech-article'));
+    const registry = baseDom.window.__WX_SHARED__.SITE_ADAPTER_REGISTRY;
+    assert.ok(registry, '缺少 SiteAdapter 注册中心');
+    assert.ok(registry.ids.includes('zhihu') && registry.ids.includes('juejin') &&
+      registry.ids.includes('sspai') && registry.ids.includes('csdn'), '四站点适配器未注册');
+    const docOf = (name, url) => new JSDOM(readFixture(name), { url }).window.document;
+
+    // 知乎
+    const zUrl = 'https://zhuanlan.zhihu.com/p/123';
+    const zhihu = registry.resolveAdapter(zUrl);
+    assert.strictEqual(zhihu.id, 'zhihu');
+    const zDoc = docOf('zhihu', zUrl);
+    assert.strictEqual(zhihu.isSupported(zDoc), true);
+    const zMeta = zhihu.extractMetadata(zDoc, zUrl);
+    assert.strictEqual(zMeta.title, '深入理解数据清洗');
+    assert.strictEqual(zMeta.site, 'zhihu');
+    const zNode = zhihu.extractContentNode(zDoc, {});
+    assert.strictEqual(zNode.querySelector('img').getAttribute('src'), 'https://pic1.zhimg.com/real-image.jpg', '知乎懒加载图片未回写');
+    assert.ok(/\$\$E=mc\^2\$\$/.test(zNode.querySelector('[data-wx-formula]').textContent || ''), '知乎公式未转 LaTeX');
+    assert.strictEqual(zNode.querySelector('.ContentItem-actions'), null, '知乎交互栏未清理');
+
+    // 掘金
+    const jUrl = 'https://juejin.cn/post/123';
+    const juejin = registry.resolveAdapter(jUrl);
+    assert.strictEqual(juejin.id, 'juejin');
+    const jDoc = docOf('juejin', jUrl);
+    assert.strictEqual(juejin.isSupported(jDoc), true);
+    const jMeta = juejin.extractMetadata(jDoc, jUrl);
+    assert.strictEqual(jMeta.title, '详解 Manifest V3');
+    const jNode = juejin.extractContentNode(jDoc, {});
+    assert.strictEqual(jNode.querySelector('code').getAttribute('data-lang'), 'javascript', '掘金代码块语言标识丢失');
+    assert.strictEqual(jNode.querySelector('.copy-code-btn'), null, '掘金复制按钮未清理');
+    assert.strictEqual(jNode.querySelector('.code-block-extension-header'), null, '掘金代码块头部未清理');
+
+    // 少数派
+    const sUrl = 'https://sspai.com/post/123';
+    const sspai = registry.resolveAdapter(sUrl);
+    assert.strictEqual(sspai.id, 'sspai');
+    const sDoc = docOf('sspai', sUrl);
+    assert.strictEqual(sspai.isSupported(sDoc), true);
+    const sMeta = sspai.extractMetadata(sDoc, sUrl);
+    assert.strictEqual(sMeta.title, '效率工具实践');
+    assert.ok(sMeta.coverUrl, '少数派封面头图未提取');
+    const sNode = sspai.extractContentNode(sDoc, {});
+    assert.strictEqual(sNode.querySelector('.pay-reward'), null, '少数派打赏区未清理');
+    assert.strictEqual(sNode.querySelector('.recommend-list'), null, '少数派推荐阅读未清理');
+
+    // CSDN
+    const cUrl = 'https://blog.csdn.net/wang/article/details/123';
+    const csdn = registry.resolveAdapter(cUrl);
+    assert.strictEqual(csdn.id, 'csdn');
+    const cDoc = docOf('csdn', cUrl);
+    assert.strictEqual(csdn.isSupported(cDoc), true);
+    const cMeta = csdn.extractMetadata(cDoc, cUrl);
+    assert.strictEqual(cMeta.title, 'Python 数据处理入门');
+    const cNode = csdn.extractContentNode(cDoc, {});
+    assert.strictEqual(cNode.querySelector('.pre-numbering'), null, 'CSDN 行号未清理');
+    assert.strictEqual(cNode.querySelector('.hljs-button'), null, 'CSDN 复制按钮未清理');
+    assert.strictEqual(cNode.querySelector('code').getAttribute('data-lang'), 'python', 'CSDN 代码块语言标识丢失');
+
+    assert.strictEqual(registry.resolveAdapter('https://example.com/x'), null, '未知站点不应匹配适配器');
+  });
+
+  await test('TC-35：i18n 双语文案键一致且隐私政策存在', () => {
+    const zh = JSON.parse(fs.readFileSync(path.join(SRC, '_locales', 'zh_CN', 'messages.json'), 'utf8'));
+    const en = JSON.parse(fs.readFileSync(path.join(SRC, '_locales', 'en', 'messages.json'), 'utf8'));
+    const zhKeys = Object.keys(zh).sort();
+    const enKeys = Object.keys(en).sort();
+    assert.ok(zhKeys.length > 0, '中文文案为空');
+    assert.strictEqual(zhKeys.join(','), enKeys.join(','), '中英文 messages.json 键集合不一致');
+    zhKeys.forEach((key) => {
+      assert.ok(zh[key].message && en[key].message, '文案键缺少 message: ' + key);
+    });
+    assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'PRIVACY.md')), '缺少 docs/PRIVACY.md');
+    const privacy = fs.readFileSync(path.join(ROOT, 'docs', 'PRIVACY.md'), 'utf8');
+    assert.ok(/本地完成|本地/.test(privacy), '隐私政策未声明本地处理');
+  });
+
+  await test('TC-36：打包配置排除 .tmp* / __pycache__ 且版本命名正确', () => {
+    const packSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'pack.js'), 'utf8');
+    assert.ok(/\.tmp-chrome-profile/.test(packSrc), 'pack.js 未排除 .tmp-chrome-profile');
+    assert.ok(/__pycache__/.test(packSrc), 'pack.js 未排除 __pycache__');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.strictEqual(manifest.version, '1.3.0');
+    assert.ok(packSrc.includes('wechat-article-exporter-v'), '打包命名规则缺失');
+    // 若已执行过 npm run pack，进一步校验产物内容与排除项
+    const distDir = path.join(ROOT, 'dist');
+    if (fs.existsSync(distDir)) {
+      const JSZip = require(path.join(SRC, 'libs', 'jszip.min.js'));
+      const srcZipPath = path.join(distDir, 'wechat-article-exporter-v1.3.0-source.zip');
+      if (fs.existsSync(srcZipPath)) {
+        return JSZip.loadAsync(fs.readFileSync(srcZipPath)).then((zip) => {
+          const names = Object.keys(zip.files);
+          assert.ok(!names.some((n) => /\.tmp|\/__pycache__\//.test(n)), '源码包含被排除目录');
+        });
+      }
+    }
   });
 }
 
