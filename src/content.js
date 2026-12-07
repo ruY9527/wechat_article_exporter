@@ -602,12 +602,15 @@ html, body {
   height: auto !important;
   min-height: 0 !important;
   overflow: visible !important;
+  scroll-behavior: auto !important;
   background: #fff !important;
 }
 #js_pc_qr_code, .qr_code_pc, .qr_code_pc_outer, #js_article_bottom_bar,
 .rich_media_tool, .rich_media_tool_full, .rich_media_area_extra,
 .related_read_wrp, .recommend_list, .wx_ad_btn, .js_ad_link, #js_sg_bar,
-#js_tags, .reward_area, .reward_qrcode_area { display: none !important; }
+#js_tags, .reward_area, .reward_qrcode_area,
+.AppHeader, .ColumnPageHeader, .Sticky, .main-header-box, .article-suspended-panel,
+#csdn-toolbar, .left-toolbox, .more-toolbox-new { display: none !important; }
 ${commentSelectors}
 [data-wx-screenshot-root="1"] {
   display: block !important; box-sizing: border-box !important;

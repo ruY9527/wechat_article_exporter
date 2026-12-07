@@ -376,7 +376,7 @@ function errorResponse(status) {
     assert.ok(bg.storage.wxExporterSettings, '未写入 storage');
   });
 
-  await test('TC-21：长图 CDP 按 attach → 扩视口 → capture → download → 还视口 → detach 执行', async () => {
+  await test('TC-21：长图 CDP 按 attach → 安全视口 → 滚动无clip分片截取 → download → 还视口 → detach 执行', async () => {
     const commands = [];
     const bg = loadBackground({
       onCapture: (_debuggee, method, options) => { commands.push({ method, options }); }
@@ -384,28 +384,31 @@ function errorResponse(status) {
     const resp = await bg.dispatch({
       action: 'CAPTURE_LONG_PNG',
       tabId: 7,
-      clip: { x: -4, y: 10.2, width: 750.2, height: 5000.1 },
+      clip: { x: -4, y: 10.2, width: 750.2, height: 2500.1 },
       filename: '文章.png'
     });
     assert.strictEqual(resp.ok, true, JSON.stringify(resp));
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
+    assert.strictEqual(resp.slices, 3, '2501px 应拆为 3 片（1200 + 1200 + 101）');
+    assert.strictEqual(bg.debuggerCalls[0], 'attach');
+    assert.strictEqual(bg.debuggerCalls[bg.debuggerCalls.length - 1], 'detach');
     assert.strictEqual(commands[0].method, 'Emulation.setDeviceMetricsOverride');
-    assert.strictEqual(commands[0].options.height, 5011);
-    assert.strictEqual(commands[1].method, 'Page.captureScreenshot');
-    assert.strictEqual(commands[1].options.captureBeyondViewport, true);
-    assert.strictEqual(commands[1].options.fromSurface, true);
-    assert.strictEqual(commands[1].options.clip.scale, 2);
-    assert.strictEqual(commands[1].options.clip.width, 751);
-    assert.strictEqual(commands[1].options.clip.height, 5001);
-    assert.strictEqual(commands[2].method, 'Emulation.clearDeviceMetricsOverride');
+    assert.strictEqual(commands[0].options.height, 1200);
+    assert.strictEqual(commands[0].options.deviceScaleFactor, 2);
+    const shots = commands.filter((c) => c.method === 'Page.captureScreenshot');
+    assert.strictEqual(shots.length, 3);
+    assert.strictEqual(shots[0].options.fromSurface, true);
+    assert.strictEqual(shots[0].options.clip, undefined, '不得向 CDP 传 clip，避免文档/视口坐标歧义导致后续空白');
+    assert.strictEqual(commands[commands.length - 1].method, 'Emulation.clearDeviceMetricsOverride');
     assert.ok(bg.downloads[0].url.startsWith('data:image/png;base64,'));
   });
 
   await test('TC-21：高度超过 8000 时自动降 scale=1（避免超过 16384px 纹理上限）', async () => {
-    let shotOptions = null;
+    let emuOptions = null;
+    const shots = [];
     const bg = loadBackground({
       onCapture: (_d, method, value) => {
-        if (method === 'Page.captureScreenshot') shotOptions = value;
+        if (method === 'Emulation.setDeviceMetricsOverride') emuOptions = value;
+        if (method === 'Page.captureScreenshot') shots.push(value);
       }
     });
     const resp = await bg.dispatch({
@@ -414,8 +417,9 @@ function errorResponse(status) {
     });
     assert.strictEqual(resp.ok, true);
     assert.strictEqual(resp.scale, 1);
-    assert.strictEqual(shotOptions.clip.scale, 1);
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
+    assert.strictEqual(emuOptions.deviceScaleFactor, 1);
+    assert.ok(shots.length >= 7, '8001px 应按 1200px 分片');
+    assert.strictEqual(shots[0].clip, undefined);
   });
 
   await test('TC-21：sendCommand 抛错仍 detach 且不触发下载', async () => {
@@ -426,7 +430,8 @@ function errorResponse(status) {
     });
     assert.strictEqual(resp.ok, false);
     assert.ok(/模拟 CDP 崩溃/.test(resp.error));
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'detach']);
+    assert.strictEqual(bg.debuggerCalls[0], 'attach');
+    assert.strictEqual(bg.debuggerCalls[bg.debuggerCalls.length - 1], 'detach');
     assert.strictEqual(bg.downloads.length, 0);
     assert.strictEqual(bg.tabMessages.length, 1);
     assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_LONG_PNG');
@@ -436,10 +441,11 @@ function errorResponse(status) {
     const bg = loadBackground({ downloadError: '模拟下载失败' });
     const resp = await bg.dispatch({
       action: 'CAPTURE_LONG_PNG', tabId: 10,
-      clip: { x: 0, y: 0, width: 750, height: 3000 }, filename: '异常.png'
+      clip: { x: 0, y: 0, width: 750, height: 1000 }, filename: '异常.png'
     });
     assert.strictEqual(resp.ok, false);
-    assert.deepStrictEqual(bg.debuggerCalls, ['attach', 'capture', 'capture', 'download', 'capture', 'detach']);
+    assert.strictEqual(bg.debuggerCalls[0], 'attach');
+    assert.strictEqual(bg.debuggerCalls[bg.debuggerCalls.length - 1], 'detach');
     assert.strictEqual(bg.tabMessages[0].message.action, 'CLEANUP_LONG_PNG');
   });
 

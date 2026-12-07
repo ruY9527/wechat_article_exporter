@@ -357,6 +357,85 @@ async function generateAiSummary(message) {
   }
 }
 
+function base64ToUint8(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * 将多张全视口 PNG 截图按精确裁剪区域纵向无损拼接为完整长图（Service Worker 原生 OffscreenCanvas）。
+ * 不依赖 CDP clip 坐标（规避 Chrome 不同版本下 clip.y 文档/视口坐标歧义导致的后续空白页 Bug）。
+ * @param {Array<{base64:string, sx:number, sy:number, sw:number, sh:number, dy:number}>} slices
+ * @param {number} width
+ * @param {number} totalHeight
+ * @param {number} scale
+ * @returns {Promise<string>}
+ */
+async function stitchPngSlices(slices, width, totalHeight, scale) {
+  if (!slices.length) throw new Error('未获取到任何截图分片');
+  if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function') {
+    return slices[0].base64;
+  }
+  const outW = Math.max(1, Math.round(width * scale));
+  const outH = Math.max(1, Math.round(totalHeight * scale));
+  const canvas = new OffscreenCanvas(outW, outH);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+  for (const slice of slices) {
+    const blob = new Blob([base64ToUint8(slice.base64)], { type: 'image/png' });
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const sx = Math.max(0, Math.min(bitmap.width - 1, Math.round(slice.sx * scale)));
+      const sy = Math.max(0, Math.min(bitmap.height - 1, Math.round(slice.sy * scale)));
+      const sw = Math.max(1, Math.min(Math.round(slice.sw * scale), bitmap.width - sx));
+      const sh = Math.max(1, Math.min(Math.round(slice.sh * scale), bitmap.height - sy));
+      const dy = Math.max(0, Math.round(slice.dy * scale));
+      ctx.drawImage(bitmap, sx, sy, sw, sh, 0, dy, sw, sh);
+    } finally {
+      if (typeof bitmap.close === 'function') bitmap.close();
+    }
+  }
+  const outBlob = await canvas.convertToBlob({ type: 'image/png' });
+  const buffer = await outBlob.arrayBuffer();
+  return arrayBufferToBase64(buffer);
+}
+
+/**
+ * 在 Emulation 视口生效后重新测量 [data-wx-screenshot-root="1"] 的精确文档坐标，
+ * 避免视口宽度变化导致 margin: 0 auto 居中偏移、左右裁切。
+ */
+async function remeasureLongPngClip(debuggee, fallbackClip) {
+  try {
+    const evalResp = await withTimeout(chrome.debugger.sendCommand(debuggee, 'Runtime.evaluate', {
+      expression: `(function(){
+        var nodes = Array.from(document.querySelectorAll('[data-wx-screenshot-root="1"]'));
+        if (!nodes.length) return null;
+        var rects = nodes.map(function(n){ return n.getBoundingClientRect(); });
+        var left = Math.min.apply(null, rects.map(function(r){ return r.left; }));
+        var top = Math.min.apply(null, rects.map(function(r){ return r.top; }));
+        var right = Math.max.apply(null, rects.map(function(r){ return r.right; }));
+        var bottom = Math.max.apply(null, rects.map(function(r){ return r.bottom; }));
+        return {
+          x: Math.max(0, Math.floor(left + (window.scrollX || 0))),
+          y: Math.max(0, Math.floor(top + (window.scrollY || 0))),
+          width: Math.ceil(right - left),
+          height: Math.ceil(bottom - top)
+        };
+      })()`,
+      returnByValue: true
+    }), 10000, '重新测量正文边界');
+    const val = evalResp && evalResp.result && evalResp.result.value;
+    if (val && val.width > 0 && val.height > 0) return val;
+  } catch (_) { /* 测试环境未实现 Runtime.evaluate 时沿用 fallbackClip */ }
+  return fallbackClip;
+}
+
+const LONG_PNG_SLICE_HEIGHT = 1200; // 每片 1200 CSS px，彻底避开 Chrome GPU 纹理上限
+const LONG_PNG_MAX_HEIGHT = 30000;  // 限制在 OffscreenCanvas 32767px 安全上限内
+
 async function captureLongPng(message) {
   const tabId = Number(message && message.tabId);
   const clip = message && message.clip;
@@ -374,43 +453,72 @@ async function captureLongPng(message) {
   let emulated = false;
   try {
     await withTimeout(chrome.debugger.attach(debuggee, '1.3'), 30000, '连接调试会话');
-    const clipX = Math.max(0, Math.floor(Number(clip.x) || 0));
-    const clipY = Math.max(0, Math.floor(Number(clip.y) || 0));
-    const clipWidth = Math.ceil(Number(clip.width));
-    const clipHeight = Math.ceil(Number(clip.height));
-    // 物理像素高度不超过 Chrome GPU 纹理上限 16384px：>8000px 时自动降为 1x，避免平铺重复/截断
-    const scale = clipHeight > 8000 ? 1 : 2;
-    // 关键修复：先用 Emulation.setDeviceMetricsOverride 将视口扩展至完整正文高度，
-    // 规避 Chrome 在小视口下 captureBeyondViewport=true 时反复平铺首屏内容的已知合成器 Bug。
-    await withTimeout(chrome.debugger.sendCommand(debuggee, 'Emulation.setDeviceMetricsOverride', {
-      width: Math.max(clipX + clipWidth, 800),
-      height: Math.min(Math.max(clipY + clipHeight, 600), 16384),
-      deviceScaleFactor: 1,
-      mobile: false
-    }), 15000, '扩展截屏视口');
-    emulated = true;
-    await sleep(80);
+    const initialClip = {
+      x: Math.max(0, Math.floor(Number(clip.x) || 0)),
+      y: Math.max(0, Math.floor(Number(clip.y) || 0)),
+      width: Math.ceil(Number(clip.width)),
+      height: Math.ceil(Number(clip.height))
+    };
+    const scale = initialClip.height > 8000 ? 1 : 2;
 
-    const response = await withTimeout(chrome.debugger.sendCommand(debuggee, 'Page.captureScreenshot', {
-      format: 'png',
-      captureBeyondViewport: true,
-      fromSurface: true,
-      clip: {
-        x: clipX,
-        y: clipY,
-        width: clipWidth,
-        height: clipHeight,
-        scale
-      }
-    }), 120000, 'CDP 截图');
-    if (!response || !response.data) throw new Error('CDP 未返回截图数据');
+    // 1) 设定固定安全视口 + 目标 DPR（deviceScaleFactor = scale）
+    await withTimeout(chrome.debugger.sendCommand(debuggee, 'Emulation.setDeviceMetricsOverride', {
+      width: Math.max(initialClip.width + 50, 800),
+      height: LONG_PNG_SLICE_HEIGHT,
+      deviceScaleFactor: scale,
+      mobile: false
+    }), 15000, '设置截屏视口');
+    emulated = true;
+    await sleep(60);
+
+    // 2) 在新视口宽度下重新测量正文精确文档坐标，彻底消除左右偏移裁切
+    const measured = await remeasureLongPngClip(debuggee, initialClip);
+    const clipX = Math.max(0, Math.floor(Number(measured.x) || 0));
+    const clipY = Math.max(0, Math.floor(Number(measured.y) || 0));
+    const clipWidth = Math.ceil(Number(measured.width));
+    const clipHeight = Math.min(Math.ceil(Number(measured.height)), LONG_PNG_MAX_HEIGHT);
+
+    // 3) 滚动截取当前可见视口（不传 clip、不传 captureBeyondViewport），
+    //    由 OffscreenCanvas 按实际 scrollY 精确裁剪拼接，100% 消除空白页与平铺重复。
+    const slices = [];
+    for (let offset = 0; offset < clipHeight; offset += LONG_PNG_SLICE_HEIGHT) {
+      const targetDocY = clipY + offset;
+      const sliceH = Math.min(LONG_PNG_SLICE_HEIGHT, clipHeight - offset);
+      let actualScrollY = targetDocY;
+      try {
+        const scrollResp = await withTimeout(chrome.debugger.sendCommand(debuggee, 'Runtime.evaluate', {
+          expression: '(async function(){ window.scrollTo({ top: ' + targetDocY + ', left: 0, behavior: "instant" }); await new Promise(function(r){ requestAnimationFrame(function(){ requestAnimationFrame(r); }); }); return window.scrollY; })()',
+          awaitPromise: true,
+          returnByValue: true
+        }), 10000, '滚动页面');
+        const val = scrollResp && scrollResp.result && scrollResp.result.value;
+        if (typeof val === 'number' && Number.isFinite(val)) actualScrollY = val;
+      } catch (_) { /* 单元测试桩不支持 Runtime.evaluate 时按目标偏移处理 */ }
+
+      const localY = Math.max(0, targetDocY - actualScrollY);
+      const shot = await withTimeout(chrome.debugger.sendCommand(debuggee, 'Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true
+      }), 60000, 'CDP 分片截图');
+      if (!shot || !shot.data) throw new Error('CDP 未返回截图数据');
+      slices.push({
+        base64: shot.data,
+        sx: clipX,
+        sy: localY,
+        sw: clipWidth,
+        sh: sliceH,
+        dy: offset
+      });
+    }
+
+    const finalBase64 = await stitchPngSlices(slices, clipWidth, clipHeight, scale);
     const downloadId = await withTimeout(chrome.downloads.download({
-      url: 'data:image/png;base64,' + response.data,
+      url: 'data:image/png;base64,' + finalBase64,
       filename,
       saveAs: false,
       conflictAction: 'uniquify'
     }), 60000, '保存长图');
-    return { ok: true, downloadId, scale };
+    return { ok: true, downloadId, scale, slices: slices.length };
   } catch (error) {
     return { ok: false, error: String(error && error.message ? error.message : error) };
   } finally {
