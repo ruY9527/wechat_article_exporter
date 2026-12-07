@@ -682,6 +682,108 @@ section { position: relative; }
   .doc-section table { display: block; overflow-x: auto; }
 }
 
+/* -------------------------- Release Version Picker ---------------------- */
+.release-picker {
+  margin-bottom: 32px;
+  padding: 24px 28px;
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.rp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.rp-select-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.rp-label {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+.rp-select {
+  min-width: 190px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+.rp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 650;
+}
+.rp-date {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+.rp-all-link {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--brand);
+}
+.rp-all-link:hover { text-decoration: underline; }
+.rp-body {
+  padding: 18px 0;
+}
+.rp-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.rp-summary {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+.rp-notes {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text);
+  font-size: 14px;
+  display: grid;
+  gap: 6px;
+}
+.rp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.rp-note-link {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+.rp-note-link:hover { color: var(--brand); text-decoration: underline; }
+@media (max-width: 640px) {
+  .release-picker { padding: 18px; }
+  .rp-select { width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {

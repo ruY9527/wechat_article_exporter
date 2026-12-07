@@ -1,28 +1,33 @@
 # 微信公众号文章导出助手（WeChat Article Exporter）
 
-一款完全免费、开源、**无外部后端依赖**的 Chrome 扩展（Manifest V3），在公众号文章页
-（`https://mp.weixin.qq.com/s/...`）一键把当前文章导出为：
+> **官方网站**：[https://ruy9527.github.io/wechat_article_exporter/](https://ruy9527.github.io/wechat_article_exporter/)（含 Release 版本选择下载、使用指南与隐私政策）
+
+一款完全免费、开源、**无外部后端依赖**的 Chrome 扩展（Manifest V3），支持 **微信公众号（常规图文 / 小绿书图片消息 / 合集页）、知乎、掘金、少数派、CSDN** 五大平台，一键把当前文章导出为：
 
 | 格式 | 说明 |
 | :--- | :--- |
 | **Markdown（`.zip`）** | `{标题}.md` + `images/img_001.png…`，图片本地化，断网也能正常渲染，彻底解决防盗链裂图 |
 | **Markdown（`.md`）** | 不下载图片，保留原图链接，适合快速摘录文字 |
 | **复制 Markdown** | 不下载文件，直接把清洗后的完整 Markdown 写入剪贴板 |
-| **高保真 PDF** | 懒加载图片全量预处理 + 分层分页控制 + 打印样式注入，文字可选可搜索 |
+| **静默高保真 PDF** | 懒加载图片全量预处理 + 分层分页控制 + CDP 静默直出（支持标准 A4 / 单页长 PDF / 三档排版预设 / 目录书签），免手动取消页眉页脚 |
 | **单文件离线 HTML** | 正文图片 Base64 内联、CSS 内嵌，双击即可离线阅读 |
-| **EPUB 3 电子书** | 严格良构 XHTML、EPUB 3 导航与旧版 NCX，本地图片及封面元数据 |
-| **全页长图 PNG** | 按需申请临时 `debugger` 权限，通过 CDP 截取完整正文，超长文章自动降倍 |
+| **EPUB 3 电子书** | 严格良构 XHTML、EPUB 3 导航与旧版 NCX，本地图片及封面元数据（支持多标签页合并为合集 EPUB） |
+| **全页长图 PNG** | 通过 CDP 扩展视口并截取完整正文（消除首屏平铺重复），超 8,000px 自动降倍 |
 
 零构建：改完代码在 `chrome://extensions/` 刷新扩展即可，不需要 npm build。
 
-> **v1.3.1 新增**：多站点全链路接线（知乎 / 掘金 / 少数派 / CSDN 端到端导出）、右键菜单与快捷键修复（五大站点覆盖 / 完整设置透传 / 剪贴板真实写入 / 静默 PDF 优先）、Popup 历史去重提示条与批量导出入口、导出历史去重记录修复。v1.3.0 基线：架构零构建模块化拆分（`content.js` 从 102KB 降至约 25KB）；CDP 静默 PDF（免打印框）+ 单页无分页长 PDF + 三档排版预设 + 目录书签；右键菜单 / 全局快捷键 / 局部选区剪藏 / 隔离 Toast / 导出历史去重；独立设置页（自定义文件名与 Front Matter 模板、Obsidian 一键直达、BYOK AI 摘要打标）；多标签页批量 ZIP / 合并 EPUB 合集 / 公众号合集页队列导出；知乎 / 掘金 / 少数派 / CSDN 多站点适配与中英 i18n。隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+> **v1.3.1 更新**：
+> - 修复 Chrome MV3 `debugger` 权限声明（移入 `permissions`），静默 PDF 与全页长图开箱即用；
+> - 修复普通微信公众号图文页因模板脚本 `picture_page_info_list` 误判导致的图文顺序错位问题；
+> - 修复全页长图 CDP 首屏平铺重复问题（截图前通过 `Emulation.setDeviceMetricsOverride` 扩展视口，降倍阈值调整为 `8000px`）；
+> - 打通多站点全链路（知乎 / 掘金 / 少数派 / CSDN）、右键菜单与快捷键完整设置透传及剪贴板写入、Popup 历史去重提示条、批量合并 EPUB 真实 HTML 正文、ZIP 同名自动编号、Obsidian REST 自动补 `.md` 后缀及本地 Ollama 无 Key 支持；
+> - 新增纯静态中英双语官网（`website/`，支持 GitHub Releases 版本选择下载）与 GitHub Pages 自动部署工作流（`.github/workflows/pages.yml`）。隐私政策见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 >
-> **v1.2.0 新增**：内联粗体/斜体/删除线/高亮保留，封面与摘要提取，音视频/名片/引用卡片占位，
-> 图片消息（小绿书）适配，可选精选评论，以及 Copy MD、离线 HTML、EPUB 3、WebP 转 PNG、全页长图 PNG。
-> `debugger` 仅声明在 `optional_permissions`，只在用户点击长图导出并同意后使用，截图结束立即 detach。
+> **v1.3.0 基线**：零构建模块化拆分（`content.js` 拆分为 `core/` + `adapters/` + `converters/`）；CDP 静默 PDF + 单页无分页长 PDF + 三档排版预设 + 目录书签；右键菜单 / 全局快捷键 / 局部选区剪藏 / 隔离 Toast / 导出历史去重；独立设置页（自定义文件名与 Front Matter 模板、Obsidian 一键直达、BYOK AI 摘要打标）；多标签页批量 ZIP / 合并 EPUB 合集 / 公众号合集页队列导出；五大平台适配与中英 i18n。
 >
-> **v1.1.0 重点修复**：PDF 排版。原实现最大页内空白达 609pt（整页 72% 是空的）、
-> 11 张图变成灰块。现已降到 27.2pt、0 张灰块。修复依据与实测数据见 [§6 排版设计说明](#6-排版设计说明)。
+> **v1.2.0**：内联粗体/斜体/删除线/高亮保留，封面与摘要提取，音视频/名片/引用卡片占位，图片消息（小绿书）适配，可选精选评论，以及 Copy MD、离线 HTML、EPUB 3、WebP 转 PNG、全页长图 PNG。
+>
+> **v1.1.0 重点修复**：PDF 排版。原实现最大页内空白达 609pt（整页 72% 是空的）、11 张图变成灰块。现已降到 27.2pt、0 张灰块。修复依据与实测数据见 [§6 排版设计说明](#6-排版设计说明)。
 
 ---
 
@@ -30,24 +35,32 @@
 
 ```text
 wechat_article_exporter/
-├── plan/
-│   ├── design_and_test_plan.md      # v1.0/v1.1 设计与测试方案
-│   └── v1.2_extension_implementation_plan.md # v1.2 功能扩展实施规格
+├── .github/workflows/
+│   ├── pages.yml                    # GitHub Pages 自动部署（部署 website/）
+│   └── release.yml                  # 打 v* 标签自动测试并发布扩展包与源码包
+├── docs/
+│   └── PRIVACY.md                   # 隐私政策（供商店审核与用户查阅）
+├── website/                         # GitHub Pages 官方网站（纯静态中英双语 + Release 版本选择下载）
+│   ├── index.html / guide.html / privacy.html / 404.html
+│   ├── styles/main.css              # 亮/暗双主题设计系统
+│   ├── scripts/i18n.js & main.js    # 中英切换、交互式模拟器、Release 版本选择器
+│   └── assets/                      # Logo 与 OG 封面图
+├── plan/                            # 各版本设计与修复规划文档
 ├── src/                             # ← 加载已解压扩展时选这个目录
 │   ├── manifest.json                # MV3 清单与权限（v1.3.1 / i18n / 多站点）
 │   ├── background.js                # Service Worker：跨域拉图 / CDP 静默 PDF 与长图 / 右键 / 快捷键 / AI / 批量调度
-│   ├── content.js                   # 内容脚本：仅编排与消息路由（从 102KB 瘦身为约 25KB）
+│   ├── content.js                   # 内容脚本：编排与消息路由
 │   ├── core/                        # 通用核心：utils / images / extractor / history
 │   ├── adapters/                    # 站点适配：registry / wechat / zhihu / juejin / sspai / csdn
 │   ├── converters/                  # 转换器：markdown / pdf / html / epub（含多章节合集 EPUB）
 │   ├── options/                     # 独立设置页：模板 / PDF / Obsidian / BYOK AI / 历史
 │   ├── _locales/                    # i18n：zh_CN 与 en 双语文案
 │   ├── popup/
-│   │   ├── popup.html               # 弹窗 UI（6 按钮 + 设置入口）
+│   │   ├── popup.html               # 弹窗 UI（6 主按钮 + 历史去重提示 + Obsidian / 批量导出 + 设置入口）
 │   │   ├── popup.css                # 弹窗样式
-│   │   └── popup.js                 # 页面判定、选项持久化、进度展示
+│   │   └── popup.js                 # 多站点判定、选项持久化、批量打包、进度展示
 │   ├── styles/
-│   │   └── print.css                # 打印样式参考副本（运行时的真源在 converters/pdf.js）
+│   │   └── print.css                # 打印样式参考副本（运行时真源在 converters/pdf.js）
 │   ├── libs/
 │   │   ├── turndown.js              # 7.2.0（本地静态引入）
 │   │   ├── turndown-plugin-gfm.js   # 1.0.2
@@ -56,21 +69,16 @@ wechat_article_exporter/
 │       ├── icon16.png  icon48.png  icon128.png
 ├── scripts/
 │   ├── make-icons.js                # 纯 Node 生成图标（无 canvas 依赖）
-│   └── pack.js                      # 打包 dist/*.zip（只含 src/）
+│   └── pack.js                      # 打包 dist/ 扩展包（仅 src/）与完整源码包
 ├── tests/
-│   ├── run-tests.js                 # 主回归测试（content.js + popup.js + 结构一致性）
-│   ├── background-tests.js          # background.js 单元测试（vm + fetch 桩）
+│   ├── run-tests.js                 # 主回归测试（99 项：多站点 / 提取 / 转换 / Popup / 结构一致性）
+│   ├── background-tests.js          # background.js 单元测试（30 项：拉图 / CDP / AI / Obsidian / 批量 / 右键）
+│   ├── website-check.js             # 官网静态自检（149 项：资源链接 / i18n 对齐 / SEO / Pages 工作流）
 │   ├── print-sim.js                 # 排版质量闸门：真实 Chrome 打印 + 指标断言
 │   ├── pdf_metrics.py               # 用 PyMuPDF 量 PDF 排版指标
 │   ├── pdf-layout.js                # 独立度量入口与阈值定义
 │   ├── convert.js                   # 离线转换自测，输出 Markdown 到 tests/output/
-│   ├── fixtures/                    # 静态 HTML 样本
-│   │   ├── tech-article.html        # 代码块 / 表格 / 公式 / 隐藏节点
-│   │   ├── multi-image.html         # PNG·JPG·GIF·WebP 混排 + 特殊字符标题
-│   │   ├── long-article.html        # 16 图并发压力样本
-│   │   ├── broken-images.html       # 图全取不到（防盗链/超时）的极端样本
-│   │   ├── real-structure.html      # 真实公众号卡片结构：图成功/失败混合
-│   │   └── assets/                  # 样本用真实图片（wide / tall / sq）
+│   ├── fixtures/                    # 静态 HTML 样本（含公众号、小绿书、合集、知乎、掘金、少数派、CSDN）
 │   └── output/                      # convert.js 的产物
 └── package.json                     # 仅用于跑测试（devDependency: jsdom）
 ```
@@ -115,32 +123,25 @@ wechat_article_exporter/
 
 `.md` 内图片链接已重写为 `./images/img_001.png`，可直接拖进 Typora / Obsidian / VS Code。
 
-### 3.2 导出 PDF
+### 3.2 导出 PDF（默认 CDP 静默直出 + 打印预览回退）
 
-点「导出 PDF」，扩展会：
+点「导出 PDF」后：
 
-1. 把 `#js_content img` 的 `data-src` 强制写回 `src` 并移除 `loading="lazy"`；
-2. 等所有图片 `load` / `error`（单图 5 s 兜底）；
-3. 注入 `<style id="wx-exporter-print-style">`；
-4. 调用 `window.print()`；
-5. 监听 `afterprint` 一次性清理样式并还原图片 `src`（部分平台取消打印不派发 `afterprint`，另有焦点回归计时兜底）。
+1. 预热页面全部懒加载图片并等待解码完成，失效图片自动压平防空洞；
+2. 按设置页选择的排版预设（`紧凑` / `标准 A4` / `护眼大字`）与模式（`标准分页` / `单页无分页长 PDF`）注入打印样式；
+3. **默认静默模式**：后台通过 CDP `Page.printToPDF`（`displayHeaderFooter: false`、`printBackground: true`、可选 `generateDocumentOutline`）直接保存 `{标题}.pdf` 到下载目录，免去手动取消页眉页脚；完成后立即 `detach` 并恢复页面原状。
+4. **回退模式**：在设置页关闭静默模式时，自动调用浏览器 `window.print()` 打印预览（需在「更多设置」中取消勾选页眉页脚并勾选背景图形）。
 
-在打印对话框里：
+### 3.3 进阶格式与生产力工作流（v1.2 ~ v1.3.1）
 
-- 「目标打印机」选 **另存为 PDF**
-- 展开「更多设置」→ 勾选 **背景图形**，取消 **页眉和页脚**
-
-### 3.3 v1.2 导出与高级选项
-
-- **复制 Markdown**：始终保留原图链接，不创建 ZIP 或 `.md` 文件；成功后显示复制字符数。`clipboardWrite` 用于异步生成完成后的可靠写入，保留用户点击路径与隐藏文本框兜底。
-- **离线 HTML / EPUB 电子书**：自动下载正文图片与封面；下载失败的图片保留原链接并显示警告。
-- **导出长图 PNG**：首次使用时 Chrome 会请求临时调试权限。授权后依次完成图片预热、页面准备、CDP 截图与现场恢复；拒绝授权不会改动页面。
-- **WebP 自动转 PNG**：在「更多解析与图片选项」中开启，Markdown ZIP、HTML 和 EPUB 共用本地转码；浏览器解码或 Canvas 失败时保留原 WebP。
-- **保留音视频/卡片占位**：默认开启；关闭后沿用 v1.1 的噪声剔除行为。
-- **附带导出精选评论**：默认关闭；开启后追加评论作者、点赞数和作者回复。
-- **图片消息 / 小绿书**：轮播图与短文进入统一导出管线；纯脚本渲染页面可回退解析 `picture_page_info_list`。
-
-长图超过 12,000 CSS 像素时缩放倍率从 2 降为 1，以降低 Chrome 的截图内存压力。截图期间可能出现 Chrome 调试提示，完成或失败后都会执行 detach；后台在 Popup 被关闭时仍发送页面清理，内容脚本另有超时恢复兜底，最终恢复页面样式、图片属性与滚动位置。
+- **复制 Markdown**：始终保留原图链接，不创建 ZIP 或 `.md` 文件；弹窗、右键菜单与快捷键（`Alt+Shift+C`）均可直接写入剪贴板。
+- **离线 HTML / EPUB 电子书**：自动下载正文图片与封面；HTML 图片全量 Base64 内联，EPUB 3 含目录导航与良构 XHTML。
+- **全页长图 PNG**：截图前通过 CDP `Emulation.setDeviceMetricsOverride` 扩展视口至完整正文尺寸（消除首屏平铺重复），高度超 `8,000` CSS 像素自动从 2x 降为 1x 以适配 GPU 纹理上限，结束后无条件还原视口、执行 `detach` 并恢复页面状态。
+- **WebP 自动转 PNG**：在「更多解析与图片选项」中开启，Markdown ZIP、HTML 和 EPUB 共用本地转码；解码失败自动保留原 WebP。
+- **内容解析补全**：保留内联粗体/斜体/删除线/高亮语义、提取封面与摘要、保留音视频/名片/引用卡片占位、适配小绿书图片消息（普通图文严格保持原 DOM 顺序）、可选附带导出精选评论。
+- **零弹窗高效操作**：支持五大站点右键菜单（含划词选区剪藏）、全局快捷键（`Alt+Shift+M` / `C` / `P`）与导出历史自动去重提示。
+- **独立设置页（Options）**：配置自定义文件名与 Front Matter 模板、PDF 排版档位、Obsidian 一键直达（URI 与 Local REST API 自动补 `.md` 后缀）、可选 BYOK AI 摘要（支持 DeepSeek / OpenAI / 无 Key 本地 Ollama）以及导出历史清理。
+- **多标签页批量导出**：在 Popup 底部一键将当前窗口所有已打开的受支持文章页打包为分类 ZIP（同名自动编号防覆盖）或合并生成一本多章节 EPUB 合集电子书。
 
 ---
 
@@ -160,43 +161,30 @@ wechat_article_exporter/
 
 ```bash
 npm install          # 安装 devDependency
-npm test             # 逻辑回归：run-tests.js + background-tests.js
+npm test             # 扩展逻辑回归：run-tests.js (99) + background-tests.js (30)
+npm run test:website # 官网静态自检：website-check.js (149)
 npm run test:layout  # 排版度量：真实 Chrome 打印 + PyMuPDF 量指标
-npm run test:all     # 两者都跑
+npm run test:all     # 逻辑回归 + 排版度量
 npm run test:convert # 离线转换，产物在 tests/output/*.md
 npm run icons        # 重新生成图标
-npm run pack         # 打包 dist/wechat-article-exporter-v1.3.1.zip
+npm run pack         # 打包 dist/wechat-article-exporter-v1.3.1.zip 与源码包
 ```
 
 ### 5.1 自动化覆盖
 
-**`tests/run-tests.js`（79 项）**
+**`tests/run-tests.js`（99 项）**
 
-- **TC-04** 代码块（去行号列、保留语言标识、多段 `<code>` 逐行拼接、**代码块内空行与缩进不被后处理破坏**、
-  4 反引号围栏不被误判）、表格（含 `<td>` 表头提升为 `<th>`）、
-  行内 `$…$` / 块级 `$$…$$` 公式、引用与列表、隐藏节点/广告/二维码/`script`/`iframe` 剔除、
-  空锚点降级、围栏外空行压缩、原页面 DOM 不被修改
-- **TC-05** `wx_fmt` 优先决定扩展名、无 `wx_fmt` 时按路径识别 `.gif`、协议相对地址补全、
-  同图去重、`data:image/svg+xml` 占位图剔除、MIME 兜底映射
-- **TC-06** 特殊字符标题替换与 80 字符截断、`2026年11月18日` → `2026-11-18`、空标题兜底
-- **TC-07** 指定一张图失败时整体不中断、`imageFailed = 1`、失败图回退为原链接
-- **长文压力** 16 图全成功、编号连续、扩展名按 `wx_fmt` 轮转、ZIP 内 `.md` + 16 张图、并发池峰值 ≤ 5
-- **TC-09** `@page A4 / 16mm 18mm`、关键节点隐藏清单、正文宽度自适应、
-  **分页防截断分层控制**（代码块 avoid、表格 auto + 表头重复、引用 auto，且不得回到一刀切写法）、
-  **失败图片压平规则**、代码块容器不得使用 `pre-wrap`
-- **TC-10** 打印样式注入后按 `PRINT_STYLE_ID` 完全移除
-- **TC-01 / TC-11** 非公众号页拦截并禁用按钮、文章页启用、内容脚本掉线提示、五项偏好读写、六按钮顺序与折叠高级选项
-- **TC-12 ~ TC-16** 内联语义样式及标题/代码保护、封面摘要与 ZIP 封面、媒体占位开关、图片消息 DOM/纯脚本解析、精选评论开关
-- **TC-17 ~ TC-20** Copy MD 不触发下载、单文件 HTML 图片/CSS 内联、EPUB ZIP 反解与 `mimetype` STORE/XML 良构、WebP 转码及异常回退
-- **结构一致性** manifest 字段、`debugger` 仅可选权限、转换器加载顺序、所有声明文件存在、`content_scripts` 匹配、`content.js` 与
-  `print.css` 关键声明同步、PNG 魔数与 IHDR 尺寸、`background.js` 顶层注册 listener
+- **TC-04 ~ TC-11**：代码块去行号与缩进保护、GFM 表格表头提升、LaTeX 公式、多格式图片去重与容错、16 图并发池、PDF 分层分页与失败图压平、页面现场恢复、Popup 状态与偏好持久化
+- **TC-12 ~ TC-20**：内联语义样式与标题/代码保护、封面摘要与 ZIP 封面、媒体占位开关、图片消息 DOM/纯脚本解析与**普通图文顺序回归校验**、精选评论开关、Copy MD、单文件离线 HTML、EPUB 3 良构校验、WebP 转码及回退
+- **TC-22 ~ TC-42**：多文件零构建加载一致性、三档 PDF 预设与单页长 PDF、局部选区剪藏、导出历史归一化与 300 条淘汰、自定义模板、Obsidian URI、公众号合集解析、多章节合集 EPUB、五大站点全链路接线、无弹窗复制剪贴板、Popup 历史去重提示与批量入口、i18n 双语一致性与打包规则
 
-**`tests/background-tests.js`（19 项）**
+**`tests/background-tests.js`（30 项）**
 
-`FETCH_IMAGE` 成功/403 不重试/500 重试一次/重试成功/空响应体/非法协议拒绝、
-`referrerPolicy: 'no-referrer'` 与 `credentials: 'omit'`、`//` 协议补全、
-`FETCH_IMAGES` 顺序一致、`DOWNLOAD_DATA_URL` 触发 `chrome.downloads` 且拒绝非 `data:`、
-`GET/SET_SETTINGS` 默认值与持久化、未知 action 返回 `false`。
+- 图片抓取与重试（`no-referrer` / `credentials: omit` / 403 不重试 / 500 重试）、`DOWNLOAD_DATA_URL`、`GET/SET_SETTINGS`、CDP 长图（含 `Emulation.setDeviceMetricsOverride` 扩视口、8000px 降倍、`clearDeviceMetricsOverride` + `detach` 兜底）、CDP 静默 PDF 与单页高度上限回退、右键菜单与快捷键完整设置透传、BYOK AI 摘要与安全降级、Obsidian REST PUT、多标签页批量调度
+
+**`tests/website-check.js`（149 项）**
+
+- 校验官网核心文件、本地链接/资源/锚点、中英文 180 个 i18n 键对齐、SEO/OG 标签以及 `.github/workflows/pages.yml` 部署配置
 
 **`tests/print-sim.js` + `tests/pdf_metrics.py`（排版质量闸门）**
 
@@ -345,16 +333,11 @@ Chrome 的「页眉页脚」画在 `@page` 的 `margin` 区域。原先 `margin:
 
 ## 7. 已知取舍
 
-- **PDF 走 `window.print()`**，不是静默下载。静默方案需要 `chrome.debugger` +
-  `Page.printToPDF`，调用期间浏览器顶部会出现「正在调试此浏览器」横幅，故留作后续进阶。
-- **必须在打印对话框里取消「页眉和页脚」**。Chrome 的页眉页脚画在 `@page` 边距区，
-  取消后正文才能真正占满纸张。这一步浏览器不允许扩展强制修改。
+- **静默 PDF 与全页长图依赖 `debugger` 权限**：Chrome MV3 不允许将 `debugger` 放入 `optional_permissions`，因此静态声明在 `permissions` 中；扩展仅在点击静默 PDF / 长图时短暂 `attach`，导出结束（无论成败）立刻 `detach`，浏览器调试提示横幅随之消失。
+- **传统打印模式需手动取消页眉页脚**：若在设置页关闭静默 PDF 而改走 `window.print()`，仍需在打印对话框里取消勾选「页眉和页脚」。
 - **图片并发 `5`、单图 `10 s` 超时**（PDF 预热 `5 s`）。微信图床对高频请求有限流，调高并发容易触发 403。
 - **文件名截断到 80 字符**并替换 `\ / : * ? " < > |`，兼顾 Windows `MAX_PATH` 与 macOS 限制。
-- **`print.css` 是参考副本**，运行时真源是 `content.js` 的 `buildPrintStyleSheet()`；
-  测试里有一条用例专门校验两边关键声明不漂移。改样式请改 `content.js` 再同步 `print.css`。
-- **加载失败的图片会被隐藏，而不是显示占位图**。微信原页面失败时是一个灰色小框，
-  打印出来既难看又占位；压平更符合「导出成品」的预期。若你想保留可见提示，
-  把 `#js_content img[data-wx-img-broken]` 的 `display: none` 改成小尺寸占位样式即可。
-- **超长竖图（长截图）被限制在 165mm 内**，避免单图跨页。代价是极长图会等比缩小。
+- **`print.css` 是参考副本**，运行时真源是 `src/converters/pdf.js` 的 `buildPrintStyleSheet()`；测试里有一条用例专门校验两边关键声明不漂移。改样式请改 `src/converters/pdf.js` 再同步 `src/styles/print.css`。
+- **加载失败的图片会被隐藏，而不是显示占位图**。微信原页面失败时是一个灰色小框，打印出来既难看又占位；压平更符合「导出成品」的预期。
+- **标准分页模式下超长竖图被限制在 165mm 内**，避免单图跨页；若需保留超长截图原清晰度，可在设置页开启「单页无分页长 PDF」。
 

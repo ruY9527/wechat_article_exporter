@@ -71,6 +71,7 @@ const ui = {};
 
 let activeTabId = null;
 let busy = false;
+let pageReady = false;
 // 保存从 storage 载入的完整设置（含 options 页写入的 filenameTemplate / AI / Obsidian 等），
 // popup UI 只覆盖自己可见的 5 项，其余原样透传给 content.js。
 let loadedSettings = Object.assign({}, DEFAULT_SETTINGS);
@@ -181,6 +182,7 @@ async function initialize() {
     return;
   }
 
+  pageReady = true;
   setStatus('ok', '已就绪：' + shortenUrl(tab.url));
   disableActions(false);
   if (ui.btnBatch) ui.btnBatch.disabled = false;
@@ -677,16 +679,29 @@ async function onBatchExport() {
       await loadExtensionScript('libs/jszip.min.js', 'JSZip');
       const chapters = articles.map((article) => {
         const parser = new DOMParser();
-        const doc = parser.parseFromString(
-          '<main>' + String(article.markdown || '') + '</main>', 'text/html'
-        );
+        let mainEl;
+        if (article.contentHtml) {
+          const doc = parser.parseFromString('<main>' + String(article.contentHtml) + '</main>', 'text/html');
+          mainEl = doc.querySelector('main');
+        } else {
+          const doc = parser.parseFromString('<main></main>', 'text/html');
+          mainEl = doc.querySelector('main');
+          String(article.markdown || '').split(/\n{2,}/).forEach((para) => {
+            const trimmed = para.trim();
+            if (!trimmed) return;
+            const p = doc.createElement('p');
+            p.textContent = trimmed;
+            mainEl.appendChild(p);
+          });
+        }
         return {
           title: article.title || '未命名文章',
           meta: { title: article.title, account: article.account, author: article.author },
-          contentElement: doc.querySelector('main')
+          contentElement: mainEl
         };
       });
       const blob = await epubApi.buildCollectionEpubZip({
+        JSZip: window.JSZip,
         title: '文章合集',
         chapters,
         outputType: 'blob'
@@ -697,13 +712,21 @@ async function onBatchExport() {
       await loadExtensionScript('libs/jszip.min.js', 'JSZip');
       if (typeof window.JSZip !== 'function') throw new Error('JSZip 未加载');
       const zip = new window.JSZip();
+      const usedPaths = new Set();
       const indexLines = ['# 批量归档索引', ''];
       articles.forEach((article, index) => {
         const account = String(article.account || '未分类')
           .replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || '未分类';
         const rawName = String(article.filename || article.title || ('文章' + (index + 1)));
-        const fileName = rawName.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() + '.md';
-        zip.file(account + '/' + fileName, String(article.markdown || ''));
+        const baseName = rawName.replace(/[\\/:*?"<>|\r\n]+/g, '_').replace(/\.md$/i, '').trim() || ('文章' + (index + 1));
+        let candidate = account + '/' + baseName + '.md';
+        let seq = 2;
+        while (usedPaths.has(candidate)) {
+          candidate = account + '/' + baseName + '_' + seq + '.md';
+          seq += 1;
+        }
+        usedPaths.add(candidate);
+        zip.file(candidate, String(article.markdown || ''));
         indexLines.push((index + 1) + '. [' + (article.title || '未命名文章') + '](' + (article.url || '#') + ')');
       });
       if (failed) indexLines.push('', '> 采集失败 ' + failed + ' 篇，已跳过。');
@@ -819,7 +842,9 @@ function disableActions(disabled) {
 
 function setBusy(value) {
   busy = value;
-  disableActions(value);
+  disableActions(value || !pageReady);
+  if (ui.btnBatch) ui.btnBatch.disabled = value;
+  if (ui.btnObsidian) ui.btnObsidian.disabled = value || !pageReady;
   const labels = [
     [ui.btnMarkdown, '导出 Markdown'],
     [ui.btnCopy, '复制 Markdown'],

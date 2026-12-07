@@ -11,6 +11,143 @@
   };
   var REPO = 'https://github.com/ruY9527/wechat_article_exporter';
   var RELEASES = REPO + '/releases/latest';
+  var RELEASES_API = 'https://api.github.com/repos/ruY9527/wechat_article_exporter/releases?per_page=10';
+
+  /** 内置版本清单（离线或 GitHub API 限流时兜底，线上自动与真实 Releases 合并） */
+  var RELEASE_CATALOG = [
+    {
+      tag: 'v1.3.1',
+      date: '2026-12-07',
+      latest: true,
+      zh: {
+        badge: '最新推荐',
+        title: 'v1.3.1 — 运行时集成与长图/顺序全面修复',
+        summary: '修复 MV3 debugger 权限、普通图文顺序错位、长图视口平铺重复，打通多站点适配、右键菜单/快捷键透传、批量合并 EPUB 与 Obsidian REST 写入。',
+        notes: [
+          '修复 Chrome MV3 debugger 权限声明，静默 PDF 与全页长图开箱即用',
+          '收紧微信图片消息判定，彻底解决普通图文导出顺序错乱问题',
+          '长图截图前扩展视口并下调降倍阈值至 8000px，消除首屏平铺重复',
+          '打通多站点适配、右键/快捷键配置透传、批量合集 EPUB 与本地 Ollama 支持'
+        ]
+      },
+      en: {
+        badge: 'Latest',
+        title: 'v1.3.1 — Runtime Integration, Ordering & Long-PNG Fixes',
+        summary: 'Fixes MV3 debugger permissions, article image/text ordering, long-PNG viewport tiling, multi-site routing, context-menu/shortcut settings, merged EPUB HTML and Obsidian REST.',
+        notes: [
+          'Moved debugger into permissions so silent PDF and long PNG work out of the box',
+          'Tightened picture-message detection to preserve exact article order on regular posts',
+          'Expanded viewport via CDP Emulation before long screenshots to prevent viewport tiling',
+          'Wired multi-site adapters, context menus, batch EPUB HTML, and keyless local Ollama'
+        ]
+      }
+    },
+    {
+      tag: 'v1.3.0',
+      date: '2026-12-07',
+      latest: false,
+      zh: {
+        badge: '大版本更新',
+        title: 'v1.3.0 — 静默 PDF、效率工作流、批量归档与多站点适配',
+        summary: '零构建模块化瘦身，新增 CDP 静默 PDF、单页长 PDF、右键菜单与快捷键、局部选区剪藏、独立设置页、Obsidian 直达、BYOK AI 摘要、批量导出与 5 大平台适配。',
+        notes: [
+          'PDF 升级：CDP 静默导出、单页无分页长 PDF、紧凑/标准/大字三档预设与目录书签',
+          '效率交互：右键菜单、全局快捷键、划词选区剪藏与导出历史自动去重提醒',
+          '知识库工作流：独立设置页、自定义文件名与 Front Matter 模板、Obsidian 直达、可选 BYOK AI 摘要',
+          '批量与多站点：多标签页批量 ZIP / 合并 EPUB 合集，适配知乎、掘金、少数派、CSDN'
+        ]
+      },
+      en: {
+        badge: 'Major',
+        title: 'v1.3.0 — Silent PDF, Power Workflows, Batch Archive & Multi-Site',
+        summary: 'Modular zero-build refactor plus CDP silent PDF, single-page PDF, context menus/shortcuts, selection clipping, options page, Obsidian, BYOK AI, batch export and 5 sites.',
+        notes: [
+          'Silent CDP PDF, single-page long PDF, compact/standard/large presets and PDF outlines',
+          'Context menu, keyboard shortcuts, selection clipping and export history deduplication',
+          'Options page, custom filename/Front Matter templates, Obsidian integration and BYOK AI',
+          'Multi-tab batch ZIP / merged EPUB collections plus Zhihu, Juejin, sspai and CSDN'
+        ]
+      }
+    },
+    {
+      tag: 'v1.2.0',
+      date: '2026-11-22',
+      latest: false,
+      zh: {
+        badge: '多格式扩展',
+        title: 'v1.2.0 — 离线 HTML、EPUB 3 电子书、长图 PNG 与解析补全',
+        summary: '在 Markdown 与 PDF 基础上新增一键复制 Markdown、单文件离线 HTML、EPUB 3、全页长图 PNG 与 WebP 转 PNG，全面补齐微信富文本解析细节。',
+        notes: [
+          '新增一键复制 Markdown、Base64 内联单文件离线 HTML、标准 EPUB 3 与全页长图 PNG',
+          '保留粗体/斜体/删除线/高亮内联语义，自动提取封面图与文章摘要',
+          '支持音视频/名片/引用卡片降级占位、小绿书图片消息与可选精选评论导出',
+          '内置 WebP 本地转 PNG 选项，提升旧版编辑器与阅读器兼容性'
+        ]
+      },
+      en: {
+        badge: 'Formats',
+        title: 'v1.2.0 — Offline HTML, EPUB 3, Long PNG & Richer Parsing',
+        summary: 'Added Copy MD, single-file offline HTML, EPUB 3, full-page PNG and WebP-to-PNG conversion alongside richer inline semantic parsing.',
+        notes: [
+          'Added Copy Markdown, inline Base64 offline HTML, EPUB 3 and full-page PNG export',
+          'Preserved inline bold/italic/strikethrough/highlight styles plus cover and summary metadata',
+          'Added media/card placeholders, picture-message support and optional featured comments',
+          'Added local WebP-to-PNG conversion for older editors and e-readers'
+        ]
+      }
+    },
+    {
+      tag: 'v1.1.0',
+      date: '2026-11-22',
+      latest: false,
+      zh: {
+        badge: '排版重构',
+        title: 'v1.1.0 — PDF 排版引擎重构与量化质量闸门',
+        summary: '彻底修复 PDF 导出大面积页内空白与破损图片灰块问题，引入 Headless Chrome + PyMuPDF 自动化排版指标校验。',
+        notes: [
+          'PDF 最大页内空白从 609.1pt 降至 27.2pt，破损灰块图片从 11 张降至 0 张',
+          '分页防截断改为分层策略（代码块/图片防拆，表格跨页重复表头，长引用允许跨页）',
+          '解除微信代码块 flex 布局塌陷与多余缩进空行问题'
+        ]
+      },
+      en: {
+        badge: 'Layout',
+        title: 'v1.1.0 — PDF Layout Overhaul & Automated Quality Gate',
+        summary: 'Eliminated huge blank gaps and broken gray image boxes in PDF exports, backed by a Headless Chrome + PyMuPDF layout gate.',
+        notes: [
+          'Reduced max page gap from 609.1pt to 27.2pt and broken gray images from 11 to 0',
+          'Layered pagination rules for code blocks, images, repeating table headers and quotes',
+          'Fixed WeChat flex code-block collapse and extra indentation spacing'
+        ]
+      }
+    },
+    {
+      tag: 'v1.0.0',
+      date: '2026-11-22',
+      latest: false,
+      zh: {
+        badge: '初始版本',
+        title: 'v1.0.0 — 首个正式版本发布',
+        summary: '零构建 Manifest V3 Chrome 扩展，支持微信公众号文章一键导出 Markdown（含本地图片 ZIP / 纯 .md）与打印高保真 PDF。',
+        notes: [
+          '绕过微信图床防盗链，并发下载图片并打包为本地相对路径 ZIP',
+          '定制 Turndown + GFM 规则，支持微信代码块去行号、表格与 LaTeX 公式',
+          '支持懒加载图片预热与打印样式注入，导出文字可选可搜索的 PDF'
+        ]
+      },
+      en: {
+        badge: 'Initial',
+        title: 'v1.0.0 — Initial Release',
+        summary: 'Zero-build Manifest V3 Chrome extension for exporting WeChat Official Account articles to Markdown (local image ZIP / plain .md) and clean PDF.',
+        notes: [
+          'Bypasses WeChat CDN hotlink protection with concurrent image bundling into local ZIP',
+          'Custom Turndown + GFM rules for code blocks, tables and LaTeX formulas',
+          'Lazy-image preloading and clean print CSS injection for selectable-text PDF'
+        ]
+      }
+    }
+  ];
+  var activeReleaseTag = RELEASE_CATALOG[0].tag;
 
   function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* storage disabled */ } }
@@ -92,8 +229,10 @@
     document.querySelectorAll('.faq-item.open .faq-a').forEach(function (ans) {
       ans.style.maxHeight = ans.scrollHeight + 'px';
     });
-    // 同步更新模拟器状态栏语言
+    // 同步更新模拟器状态栏与版本选择器语言
     renderSimulatorStatus(activeSimFormat, false);
+    rebuildReleaseOptions();
+    renderSelectedRelease(activeReleaseTag);
   }
 
   function initLang() {
@@ -248,12 +387,142 @@
     document.querySelectorAll('a[data-dynamic="repo"]').forEach(function (a) { a.href = REPO; });
   }
 
+  function defaultReleaseUrls(tag) {
+    return {
+      extUrl: REPO + '/releases/download/' + tag + '/wechat-article-exporter-' + tag + '.zip',
+      srcUrl: REPO + '/releases/download/' + tag + '/wechat-article-exporter-' + tag + '-source.zip',
+      tagUrl: REPO + '/releases/tag/' + tag
+    };
+  }
+
+  function renderSelectedRelease(tag) {
+    var select = document.getElementById('release-select');
+    if (!select) return;
+    var item = RELEASE_CATALOG.find(function (r) { return r.tag === tag; }) || RELEASE_CATALOG[0];
+    if (!item) return;
+    activeReleaseTag = item.tag;
+    select.value = item.tag;
+
+    var lang = currentLang();
+    var copy = item[lang] || item.zh;
+    var urls = defaultReleaseUrls(item.tag);
+    var extUrl = item.extUrl || urls.extUrl;
+    var srcUrl = item.srcUrl || urls.srcUrl;
+    var tagUrl = item.tagUrl || urls.tagUrl;
+
+    var badgeEl = document.getElementById('release-badge');
+    var dateEl = document.getElementById('release-date');
+    var titleEl = document.getElementById('release-title');
+    var sumEl = document.getElementById('release-summary');
+    var notesEl = document.getElementById('release-notes');
+    var extEl = document.getElementById('release-dl-ext');
+    var srcEl = document.getElementById('release-dl-src');
+    var tagEl = document.getElementById('release-tag-link');
+    var step1Btn = document.getElementById('step1-dl-btn');
+
+    if (badgeEl) badgeEl.textContent = copy.badge || item.tag;
+    if (dateEl) dateEl.textContent = item.date || '';
+    if (titleEl) titleEl.textContent = copy.title || item.tag;
+    if (sumEl) sumEl.textContent = copy.summary || '';
+    if (notesEl) {
+      notesEl.innerHTML = '';
+      (copy.notes || []).forEach(function (line) {
+        var li = document.createElement('li');
+        li.textContent = line;
+        notesEl.appendChild(li);
+      });
+    }
+    if (extEl) {
+      extEl.href = extUrl;
+      extEl.textContent = (lang === 'en' ? 'Download Extension ' : '下载扩展包 ') + item.tag + ' (.zip)';
+    }
+    if (srcEl) {
+      srcEl.href = srcUrl;
+      srcEl.textContent = (lang === 'en' ? 'Download Source ' : '下载源码包 ') + item.tag;
+    }
+    if (tagEl) tagEl.href = tagUrl;
+    if (step1Btn) {
+      step1Btn.href = extUrl;
+      step1Btn.textContent = (lang === 'en' ? 'Download ' : '立即下载 ') + item.tag;
+    }
+  }
+
+  function rebuildReleaseOptions() {
+    var select = document.getElementById('release-select');
+    if (!select) return;
+    var lang = currentLang();
+    select.innerHTML = '';
+    RELEASE_CATALOG.forEach(function (item) {
+      var opt = document.createElement('option');
+      opt.value = item.tag;
+      opt.textContent = item.latest
+        ? item.tag + (lang === 'en' ? ' (Latest)' : '（最新推荐）')
+        : item.tag;
+      select.appendChild(opt);
+    });
+    select.value = activeReleaseTag;
+  }
+
+  function initReleasePicker() {
+    var select = document.getElementById('release-select');
+    if (!select) return;
+    rebuildReleaseOptions();
+    renderSelectedRelease(activeReleaseTag);
+    select.addEventListener('change', function () {
+      renderSelectedRelease(select.value);
+    });
+
+    // 在线访问时静默拉取 GitHub Releases API，自动同步真实资产链接与未来新版本
+    if (typeof fetch === 'function' && /^https?:/i.test(window.location.protocol)) {
+      fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (list) {
+          if (!Array.isArray(list) || !list.length) return;
+          var byTag = {};
+          RELEASE_CATALOG.forEach(function (entry) { byTag[entry.tag] = entry; });
+          list.forEach(function (rel) {
+            if (!rel || rel.draft || !rel.tag_name) return;
+            var tag = rel.tag_name;
+            var assets = Array.isArray(rel.assets) ? rel.assets : [];
+            var extAsset = assets.find(function (a) { return /\.zip$/i.test(a.name) && !/-source\.zip$/i.test(a.name); });
+            var srcAsset = assets.find(function (a) { return /-source\.zip$/i.test(a.name); });
+            var date = (rel.published_at || rel.created_at || '').slice(0, 10);
+            if (byTag[tag]) {
+              if (extAsset && extAsset.browser_download_url) byTag[tag].extUrl = extAsset.browser_download_url;
+              if (srcAsset && srcAsset.browser_download_url) byTag[tag].srcUrl = srcAsset.browser_download_url;
+              if (rel.html_url) byTag[tag].tagUrl = rel.html_url;
+              if (date) byTag[tag].date = date;
+            } else {
+              var bodyText = String(rel.body || '').replace(/\r\n/g, '\n').trim();
+              var lines = bodyText ? bodyText.split('\n').map(function (s) { return s.replace(/^[-*•]\s*/, '').trim(); }).filter(Boolean).slice(0, 5) : [];
+              RELEASE_CATALOG.unshift({
+                tag: tag,
+                date: date,
+                latest: false,
+                extUrl: extAsset ? extAsset.browser_download_url : undefined,
+                srcUrl: srcAsset ? srcAsset.browser_download_url : undefined,
+                tagUrl: rel.html_url || undefined,
+                zh: { badge: 'GitHub Release', title: rel.name || tag, summary: lines[0] || ('GitHub Release ' + tag), notes: lines.slice(1) },
+                en: { badge: 'GitHub Release', title: rel.name || tag, summary: lines[0] || ('GitHub Release ' + tag), notes: lines.slice(1) }
+              });
+            }
+          });
+          RELEASE_CATALOG.forEach(function (r, idx) { r.latest = idx === 0; });
+          activeReleaseTag = RELEASE_CATALOG[0].tag;
+          rebuildReleaseOptions();
+          renderSelectedRelease(activeReleaseTag);
+        })
+        .catch(function () { /* 离线或限流时无缝使用内置清单 */ });
+    }
+  }
+
   function boot() {
     fillDynamicLinks();
     initTheme();
     initLang();
     initNav();
     initSimulator();
+    initReleasePicker();
     initFaq();
     initReveal();
     initCopy();

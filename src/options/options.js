@@ -49,7 +49,7 @@ const SELECT_FIELDS = ['pdfPreset', 'obsidianMode'];
 const el = (id) => document.getElementById(id);
 
 function applyToForm(settings) {
-  BOOL_FIELDS.forEach((key) => { const node = el(key); if (node) node.checked = settings[key] !== false; });
+  BOOL_FIELDS.forEach((key) => { const node = el(key); if (node) node.checked = Boolean(settings[key]); });
   TEXT_FIELDS.forEach((key) => { const node = el(key); if (node) node.value = settings[key] == null ? '' : String(settings[key]); });
   SELECT_FIELDS.forEach((key) => { const node = el(key); if (node) node.value = String(settings[key]); });
 }
@@ -98,7 +98,21 @@ async function save() {
   const settings = readFromForm();
   try {
     await chrome.storage.local.set({ [STORAGE_KEY]: settings });
-    setResult('save-result', '已保存', 'ok');
+    // 在用户点击保存的手势上下文内，按需为 Obsidian REST / BYOK AI 申请可选域名权限
+    const denied = [];
+    if (settings.obsidianEnabled && settings.obsidianMode === 'rest-api' && settings.obsidianRestUrl) {
+      const ok = await requestOrigin(settings.obsidianRestUrl);
+      if (!ok) denied.push('Obsidian REST');
+    }
+    if (settings.aiEnabled && settings.aiBaseUrl) {
+      const ok = await requestOrigin(settings.aiBaseUrl);
+      if (!ok) denied.push('AI 接口');
+    }
+    if (denied.length) {
+      setResult('save-result', '已保存，但 ' + denied.join('、') + ' 域名未授权，调用时可能失败', 'err');
+    } else {
+      setResult('save-result', '已保存', 'ok');
+    }
   } catch (error) {
     setResult('save-result', '保存失败：' + (error && error.message || error), 'err');
   }
@@ -109,10 +123,12 @@ async function testAi() {
   setResult('ai-test-result', '正在申请域名权限并测试连接…');
   const granted = await requestOrigin(settings.aiBaseUrl);
   if (!granted) { setResult('ai-test-result', '域名权限被拒绝', 'err'); return; }
+  const headers = { 'Content-Type': 'application/json' };
+  if (settings.aiApiKey) headers.Authorization = 'Bearer ' + settings.aiApiKey;
   try {
     const res = await fetch(String(settings.aiBaseUrl).replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.aiApiKey },
+      headers,
       body: JSON.stringify({ model: settings.aiModel, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 })
     });
     setResult('ai-test-result', res.ok ? '连接成功（HTTP ' + res.status + '）' : '连接失败（HTTP ' + res.status + '）', res.ok ? 'ok' : 'err');

@@ -29,7 +29,7 @@
     'c.footer.guide': '使用指南',
     'c.footer.privacy': '隐私政策',
     'c.footer.license': 'MIT 许可 · 完全免费开源',
-    'c.footer.rights': '© 2026 WeChat Article Exporter. 保留所有权利。',
+    'c.footer.rights': '© 2026 ruY9527. 保留所有权利。',
     'c.backtop': '返回顶部',
     'c.copy': '复制',
     'c.copied': '已复制',
@@ -186,6 +186,12 @@
     'pr.s4.body': '<p>本扩展为开源项目，问题与建议请通过项目仓库提交 Issue。</p>',
     'pr.back': '返回首页',
 
+    'rel.label': '选择发布版本',
+    'rel.all': '查看全部 GitHub Releases →',
+    'rel.dl.ext': '下载扩展包 (.zip)',
+    'rel.dl.src': '下载完整源码包',
+    'rel.tag': '查看该版本 Release 页面',
+
     'n.code': '404',
     'n.title': '这个页面走丢了',
     'n.desc': '链接可能已经失效，或者它从未存在过。回到首页继续看看吧。',
@@ -217,7 +223,7 @@
     'c.footer.guide': 'Guide',
     'c.footer.privacy': 'Privacy policy',
     'c.footer.license': 'MIT License · Free and open source',
-    'c.footer.rights': '© 2026 WeChat Article Exporter. All rights reserved.',
+    'c.footer.rights': '© 2026 ruY9527. All rights reserved.',
     'c.backtop': 'Back to top',
     'c.copy': 'Copy',
     'c.copied': 'Copied',
@@ -373,6 +379,12 @@
     'pr.s4.t': 'Contact',
     'pr.s4.body': '<p>This is an open-source project. Please report questions and suggestions via an Issue in the project repository.</p>',
     'pr.back': 'Back to home',
+
+    'rel.label': 'Select release version',
+    'rel.all': 'View all GitHub Releases →',
+    'rel.dl.ext': 'Download Extension (.zip)',
+    'rel.dl.src': 'Download Source (.zip)',
+    'rel.tag': 'View Release Notes',
 
     'n.code': '404',
     'n.title': 'This page got lost',

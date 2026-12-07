@@ -882,6 +882,21 @@ ${siteHideCss}
           .then((result) => {
             if (!result || result.ok !== true) throw new Error((result && result.error) || '生成 Markdown 失败');
             const meta = extractMetadata(document, location.href);
+            let contentHtml = '';
+            try {
+              const cleaned = extractContent(document, { keepMediaPlaceholders: true });
+              // 批量轻量模式不打包图片二进制，把远程 img 转为可读占位避免合集 EPUB 断链
+              Array.from(cleaned.querySelectorAll('img')).forEach((img) => {
+                const span = document.createElement('span');
+                span.setAttribute('data-wx-image-fallback', '1');
+                const alt = normalizeInlineText(img.getAttribute('alt') || '');
+                span.textContent = alt ? ('[图片：' + alt + ']') : '[图片]';
+                img.parentNode && img.parentNode.replaceChild(span, img);
+              });
+              contentHtml = cleaned.innerHTML || '';
+            } catch (_) {
+              contentHtml = '';
+            }
             sendAsyncResponse(sendResponse, {
               ok: true,
               article: {
@@ -890,6 +905,7 @@ ${siteHideCss}
                 author: meta.author || '',
                 url: location.href,
                 markdown: String(result.markdown || ''),
+                contentHtml,
                 filename: renderFilenameTemplate('{{title}}', meta),
                 exportedAt: new Date().toISOString()
               }

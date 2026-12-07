@@ -242,23 +242,29 @@ async function obsidianSend(message) {
     }
     const base = String(settings.obsidianRestUrl || '').replace(/\/+$/, '');
     const folder = String(message.folder != null ? message.folder : settings.obsidianFolder || '').replace(/^\/+|\/+$/g, '');
-    const filename = String(message.filename || 'untitled.md').replace(/[\\/:*?"<>|]/g, '_');
+    const contentType = message.contentType || 'text/markdown';
+    let filename = String(message.filename || 'untitled.md').replace(/[\\/:*?"<>|]/g, '_');
+    if (contentType === 'text/markdown' && !/\.md$/i.test(filename)) {
+      filename += '.md';
+    }
     const vaultPath = (folder ? folder + '/' : '') + filename;
     const encodedPath = vaultPath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
     const endpoint = base + '/vault/' + encodedPath;
     const token = String(settings.obsidianRestToken || '');
-    const headers = { 'Content-Type': message.contentType || 'text/markdown' };
+    const headers = { 'Content-Type': contentType };
     if (token) headers.Authorization = 'Bearer ' + token;
 
-    // 域名按需申请（optional_host_permissions），绝不写入默认 host_permissions。
-    let requested = false;
+    // Service Worker 无用户手势，不可调用 permissions.request；仅用 contains 校验是否已在设置页授权。
+    let requested = true;
     try {
-      if (chrome.permissions && chrome.permissions.request) {
+      if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
         const origin = new URL(base).origin + '/*';
-        requested = await chrome.permissions.request({ origins: [origin] });
-        if (!requested) return { ok: false, error: '用户拒绝了 Obsidian 域名授权', requested: false };
+        requested = await chrome.permissions.contains({ origins: [origin] });
+        if (!requested) {
+          return { ok: false, error: '未授予 Obsidian 接口域名权限，请到扩展设置页点击保存以授权', requested: false };
+        }
       }
-    } catch (_) { /* 无 permissions API（测试沙箱）时跳过，继续尝试 */ }
+    } catch (_) { /* 测试沙箱无 permissions API 时跳过 */ }
 
     const body = message.body != null ? message.body : String(message.content || '');
     const res = await withTimeout(
@@ -285,16 +291,19 @@ async function generateAiSummary(message) {
   try {
     const settings = await getSettings();
     if (!settings.aiEnabled) return { ok: false, error: 'AI 摘要未启用' };
-    if (!settings.aiApiKey) return { ok: false, error: '未配置 API Key' };
 
-    let origin;
-    try { origin = new URL(settings.aiBaseUrl).origin + '/*'; } catch (_) {
+    let parsedUrl;
+    try { parsedUrl = new URL(settings.aiBaseUrl); } catch (_) {
       return { ok: false, error: 'AI Base URL 无效' };
     }
+    const isLocalEndpoint = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(parsedUrl.hostname);
+    if (!settings.aiApiKey && !isLocalEndpoint) return { ok: false, error: '未配置 API Key' };
+
+    const origin = parsedUrl.origin + '/*';
     try {
-      if (chrome.permissions && chrome.permissions.request) {
-        const granted = await chrome.permissions.request({ origins: [origin] });
-        if (!granted) return { ok: false, error: '用户拒绝了 AI 域名授权' };
+      if (chrome.permissions && typeof chrome.permissions.contains === 'function') {
+        const granted = await chrome.permissions.contains({ origins: [origin] });
+        if (!granted) return { ok: false, error: '未授予 AI 接口域名权限，请到扩展设置页保存或测试连接以授权' };
       }
     } catch (_) { /* 无 permissions API 时跳过 */ }
 
@@ -302,14 +311,13 @@ async function generateAiSummary(message) {
     const endpoint = String(settings.aiBaseUrl).replace(/\/+$/, '') + '/chat/completions';
     const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    const aiHeaders = { 'Content-Type': 'application/json' };
+    if (settings.aiApiKey) aiHeaders.Authorization = 'Bearer ' + settings.aiApiKey;
     let res;
     try {
       res = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + settings.aiApiKey
-        },
+        headers: aiHeaders,
         body: JSON.stringify({
           model: settings.aiModel,
           messages: [
