@@ -20,12 +20,40 @@
    */
   var RELEASE_CATALOG = [
     {
-      tag: 'v1.3.1',
-      date: '2026-12-07',
+      tag: 'v1.3.2',
+      date: '2026-12-08',
       latest: true,
       hasRelease: true,
       zh: {
         badge: '最新推荐',
+        title: 'v1.3.2 — 全页长图重构为滚动分屏 + OffscreenCanvas 无损拼接',
+        summary: '彻底解决长图导出首屏平铺重复、左右偏移裁切与后续页面空白问题，支持高达 30,000px 完整长图无损拼接。',
+        notes: [
+          '全页长图改为固定安全视口 + 滚动分屏截取（不依赖 CDP clip 与 captureBeyondViewport）',
+          '视口生效后重新测量正文坐标，彻底消除水平居中偏移裁切',
+          '使用 Service Worker 原生 OffscreenCanvas 精确裁剪并纵向无损拼接',
+          '隐藏知乎/掘金/CSDN 吸顶导航栏并强制瞬时滚动，确保每一屏完整绘制'
+        ]
+      },
+      en: {
+        badge: 'Latest',
+        title: 'v1.3.2 — Scroll-and-Stitch Long PNG via OffscreenCanvas',
+        summary: 'Completely resolves long-PNG viewport tiling, horizontal crop offset, and blank trailing slices, supporting lossless stitching up to 30,000px.',
+        notes: [
+          'Rebuilt long PNG with safe 1200px viewport slices without CDP clip or captureBeyondViewport',
+          'Re-measures article bounds after viewport emulation to eliminate horizontal crop shifts',
+          'Uses native Service Worker OffscreenCanvas for pixel-exact vertical cropping and stitching',
+          'Hides sticky headers across Zhihu/Juejin/CSDN and forces instant scrolling with rAF paint sync'
+        ]
+      }
+    },
+    {
+      tag: 'v1.3.1',
+      date: '2026-12-07',
+      latest: false,
+      hasRelease: true,
+      zh: {
+        badge: '稳定版',
         title: 'v1.3.1 — 运行时集成与长图/顺序全面修复',
         summary: '修复 MV3 debugger 权限、普通图文顺序错位、长图视口平铺重复，打通多站点适配、右键菜单/快捷键透传、批量合并 EPUB 与 Obsidian REST 写入。',
         notes: [

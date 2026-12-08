@@ -1240,7 +1240,7 @@ async function suiteStructure() {
   await test('manifest.json 可解析且关键字段正确', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.strictEqual(manifest.manifest_version, 3);
-    assert.strictEqual(manifest.version, '1.3.1', '版本须升级到 1.3.1');
+    assert.strictEqual(manifest.version, '1.3.2', '版本须升级到 1.3.2');
     assert.strictEqual(manifest.default_locale, 'zh_CN', '须声明默认语言');
     assert.strictEqual(manifest.name, '__MSG_extName__', '名称须走 i18n');
     assert.deepStrictEqual(manifest.permissions.sort(), ['activeTab', 'clipboardWrite', 'contextMenus', 'debugger', 'downloads', 'storage', 'tabs']);
@@ -1842,13 +1842,13 @@ async function suiteStructure() {
     assert.ok(/\.tmp-chrome-profile/.test(packSrc), 'pack.js 未排除 .tmp-chrome-profile');
     assert.ok(/__pycache__/.test(packSrc), 'pack.js 未排除 __pycache__');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(manifest.version, '1.3.1');
+    assert.strictEqual(manifest.version, '1.3.2');
     assert.ok(packSrc.includes('wechat-article-exporter-v'), '打包命名规则缺失');
     // 若已执行过 npm run pack，进一步校验产物内容与排除项
     const distDir = path.join(ROOT, 'dist');
     if (fs.existsSync(distDir)) {
       const JSZip = require(path.join(SRC, 'libs', 'jszip.min.js'));
-      const srcZipPath = path.join(distDir, 'wechat-article-exporter-v1.3.1-source.zip');
+      const srcZipPath = path.join(distDir, 'wechat-article-exporter-v1.3.2-source.zip');
       if (fs.existsSync(srcZipPath)) {
         return JSZip.loadAsync(fs.readFileSync(srcZipPath)).then((zip) => {
           const names = Object.keys(zip.files);

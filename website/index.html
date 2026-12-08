@@ -29,7 +29,7 @@
       <a class="nav-brand" href="index.html" aria-label="Home">
         <img src="assets/logo.png" alt="Logo">
         <span class="brand-name" data-i18n="c.nav.home">公众号文章导出助手</span>
-        <span class="version-badge">v1.3.1</span>
+        <span class="version-badge">v1.3.2</span>
       </a>
       <nav class="nav-links" aria-label="Main navigation">
         <a href="#formats" data-i18n="c.nav.formats">核心格式</a>
@@ -64,7 +64,7 @@
           <h1 data-i18n="h.title">把好文章真正留在自己手里</h1>
           <p class="hero-sub" data-i18n="h.subtitle">一键将 <strong>微信公众号、知乎、掘金、少数派、CSDN</strong> 文章无损导出为 <strong>Markdown、静默高保真 PDF、EPUB 3、单文件离线 HTML 与全页长图</strong>，彻底告别防盗链裂图与排版错乱。</p>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="https://github.com/ruY9527/wechat_article_exporter/releases/latest" target="_blank" rel="noopener" data-dynamic="releases" data-i18n="h.cta.primary">立即下载 v1.3.1</a>
+            <a class="btn btn-primary" href="https://github.com/ruY9527/wechat_article_exporter/releases/latest" target="_blank" rel="noopener" data-dynamic="releases" data-i18n="h.cta.primary">立即下载 v1.3.2</a>
             <a class="btn btn-secondary" href="https://github.com/ruY9527/wechat_article_exporter" target="_blank" rel="noopener" data-dynamic="repo" data-i18n="h.cta.secondary">GitHub 源码</a>
           </div>
           <p class="hero-note" data-i18n="h.note">无需构建 · 下载解压 · 浏览器加载即用</p>
@@ -225,31 +225,32 @@ date: 2026-12-07
             <div class="rp-select-group">
               <label class="rp-label" for="release-select" data-i18n="rel.label">选择发布版本</label>
               <select id="release-select" class="rp-select" aria-label="Select release version">
-                <option value="v1.3.1">v1.3.1（最新推荐）</option>
+                <option value="v1.3.2">v1.3.2（最新推荐）</option>
+                <option value="v1.3.1">v1.3.1</option>
                 <option value="v1.3.0">v1.3.0</option>
                 <option value="v1.2.0">v1.2.0</option>
                 <option value="v1.1.0">v1.1.0</option>
                 <option value="v1.0.0">v1.0.0</option>
               </select>
               <span class="rp-badge" id="release-badge">最新推荐</span>
-              <span class="rp-date" id="release-date">2026-12-07</span>
+              <span class="rp-date" id="release-date">2026-12-08</span>
             </div>
             <a class="rp-all-link" href="https://github.com/ruY9527/wechat_article_exporter/releases" target="_blank" rel="noopener" data-i18n="rel.all">查看全部 GitHub Releases →</a>
           </div>
           <div class="rp-body">
-            <h3 class="rp-title" id="release-title">v1.3.1 — 运行时集成与长图/顺序全面修复</h3>
-            <p class="rp-summary" id="release-summary">修复 MV3 debugger 权限、普通图文顺序错位、长图视口平铺重复，打通多站点适配、右键菜单/快捷键透传、批量合并 EPUB 与 Obsidian REST 写入。</p>
+            <h3 class="rp-title" id="release-title">v1.3.2 — 全页长图重构为滚动分屏 + OffscreenCanvas 无损拼接</h3>
+            <p class="rp-summary" id="release-summary">彻底解决长图导出首屏平铺重复、左右偏移裁切与后续页面空白问题，支持高达 30,000px 完整长图无损拼接。</p>
             <ul class="rp-notes" id="release-notes">
-              <li>修复 Chrome MV3 debugger 权限声明，静默 PDF 与全页长图开箱即用</li>
-              <li>收紧微信图片消息判定，彻底解决普通图文导出顺序错乱问题</li>
-              <li>长图截图前扩展视口并下调降倍阈值至 8000px，消除首屏平铺重复</li>
-              <li>打通多站点适配、右键/快捷键配置透传、批量合集 EPUB 与本地 Ollama 支持</li>
+              <li>全页长图改为固定安全视口 + 滚动分屏截取（不依赖 CDP clip 与 captureBeyondViewport）</li>
+              <li>视口生效后重新测量正文坐标，彻底消除水平居中偏移裁切</li>
+              <li>使用 Service Worker 原生 OffscreenCanvas 精确裁剪并纵向无损拼接</li>
+              <li>隐藏知乎/掘金/CSDN 吸顶导航栏并强制瞬时滚动，确保每一屏完整绘制</li>
             </ul>
           </div>
           <div class="rp-actions">
-            <a class="btn btn-primary btn-sm" id="release-dl-ext" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.1/wechat-article-exporter-v1.3.1.zip" target="_blank" rel="noopener" data-i18n="rel.dl.ext">下载扩展包 (.zip)</a>
-            <a class="btn btn-secondary btn-sm" id="release-dl-src" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.1/wechat-article-exporter-v1.3.1-source.zip" target="_blank" rel="noopener" data-i18n="rel.dl.src">下载完整源码包</a>
-            <a class="rp-note-link" id="release-tag-link" href="https://github.com/ruY9527/wechat_article_exporter/releases/tag/v1.3.1" target="_blank" rel="noopener" data-i18n="rel.tag">查看该版本 Release 页面</a>
+            <a class="btn btn-primary btn-sm" id="release-dl-ext" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.2/wechat-article-exporter-v1.3.2.zip" target="_blank" rel="noopener" data-i18n="rel.dl.ext">下载扩展包 (.zip)</a>
+            <a class="btn btn-secondary btn-sm" id="release-dl-src" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.2/wechat-article-exporter-v1.3.2-source.zip" target="_blank" rel="noopener" data-i18n="rel.dl.src">下载完整源码包</a>
+            <a class="rp-note-link" id="release-tag-link" href="https://github.com/ruY9527/wechat_article_exporter/releases/tag/v1.3.2" target="_blank" rel="noopener" data-i18n="rel.tag">查看该版本 Release 页面</a>
           </div>
         </div>
 
@@ -258,7 +259,7 @@ date: 2026-12-07
             <div class="step-num">1</div>
             <h3 data-i18n="i.s1.t">下载并解压安装包</h3>
             <p data-i18n="i.s1.d">在上方选择任意 Release 版本下载扩展包 ZIP 并解压（或直接 git clone 仓库）。</p>
-            <a class="btn btn-primary btn-sm" id="step1-dl-btn" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.1/wechat-article-exporter-v1.3.1.zip" target="_blank" rel="noopener" data-i18n="h.cta.primary">立即下载 v1.3.1</a>
+            <a class="btn btn-primary btn-sm" id="step1-dl-btn" href="https://github.com/ruY9527/wechat_article_exporter/releases/download/v1.3.2/wechat-article-exporter-v1.3.2.zip" target="_blank" rel="noopener" data-i18n="h.cta.primary">立即下载 v1.3.2</a>
           </div>
           <div class="step-card reveal">
             <div class="step-num">2</div>
